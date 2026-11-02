@@ -1,0 +1,92 @@
+# brain-sloreta
+
+Standalone scientific desktop application for **real-time EEG source localization
+using sLORETA** (MNE-Python).
+
+## Pipeline
+
+```
+LiveAmp / BrainVision / LSL   OR   Recorded EEG / LSL replay
+                  ↓
+             Common EEG
+                  ↓
+          Device Analyzer
+                  ↓
+     fsaverage + 3-layer BEM (0.30 / 0.006 / 0.30 S/m)
+                  ↓
+          oct6 cortical sources
+                  ↓
+        electrode geometry → forward model → lead field
+                  ↓
+           inverse operator (sLORETA)
+                  ↓
+     rolling EEG window (2.0 s window, 0.25 s updates @ 500 Hz)
+               
+```
+
+Model preparation (BEM, source space, forward, inverse) happens **once at
+startup**, never inside the real-time loop. Cached models are fingerprinted and
+only reused when all relevant parameters match.
+
+## Requirements
+
+* Python 3.11+
+* See `requirements.txt` (MNE, NumPy, SciPy, PySide6, pylsl, mne-lsl,
+  matplotlib, pyvista, pyvistaqt)
+
+```powershell
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+```
+
+The first model preparation downloads the MNE `fsaverage` template once; after
+that the application runs offline.
+
+## Run
+
+```powershell
+python -m brain_sloreta.main
+```
+
+## Test
+
+```powershell
+python -m pytest
+```
+
+Tests are organized as:
+
+1. pure unit tests (`tests/test_config.py`, `tests/test_eeg.py`, …)
+2. scientific/model integration tests (Phases 2–5)
+3. LSL/replay tests (Phase 7)
+4. GUI tests (Phase 10)
+5. end-to-end tests
+
+## Project layout
+
+```
+brain_sloreta/
+├── main.py      # entry point
+├── gui.py       # PySide6 GUI (Phase 10)
+├── eeg.py       # CommonEEG + LSL acquisition boundary
+├── device.py    # Device Analyzer / metadata validation (Phase 3)
+├── model.py     # fsaverage, BEM, source space, forward, inverse, cache
+├── sloreta.py   # real-time preprocessing + sLORETA
+├── config.py    # central scientific configuration
+└── logging_setup.py
+```
+
+## Scientific notes (V1)
+
+* Anatomy: MNE/FreeSurfer `fsaverage` template (individual MRI out of scope).
+* BEM: 3-layer EEG, conductivity `(0.30, 0.006, 0.30)` S/m — V1 MNE modeling
+  assumptions, not universal biological constants.
+* Source space: cortical surface, MNE `oct6` (candidate grid, not the
+  visualization mesh).
+* Inverse: sLORETA via `mne.minimum_norm` (actual MNE inverse operator; no
+  placeholder implementations).
+* Electrode geometry is never inferred from a device name; missing or ambiguous
+  geometry is reported explicitly, never silently guessed.
+
+See `PROJECT_STATUS.md` for the current development phase.

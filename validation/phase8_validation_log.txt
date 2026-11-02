@@ -1,0 +1,44 @@
+Phase 8 real-time rolling-window engine validation
+generated_utc: 2026-11-02T04:22:54.669327+00:00
+locked parameters: sfreq=500 Hz, window=2s (1000 samples), update=0.25s (125 samples, overlap 87.5%)
+
+recordings found: 7
+model: 32 channels -> sLORETA engine ready (prepared once, reused by every update)
+segment: eyeblinknishant[500:3500] (3000 samples, 17 windows expected)
+
+== run 1: realtime cadence (speed=1.0) ==
+  results: 17/17 ok=True
+  first result: sequence=0, samples[0:1000] (n=1000), latency=2.50 s (incl. 2.0 s of data buffering)
+  schedule +125 exact=True, finite (8196,1000)=True, skips=0, errors=0
+  observed result cadence: mean=465.5 ms, max=545.6 ms (nominal update 250 ms)
+  timings (speed=1.0): 17 updates
+    receive_s              mean=   128.0 ms   max=  1955.6 ms
+    buffer_s               mean=     0.2 ms   max=     0.8 ms
+    preprocess_s           mean=    25.5 ms   max=   162.5 ms
+    sloreta_s              mean=   409.2 ms   max=   484.4 ms
+    total_scientific_s     mean=   434.7 ms   max=   527.3 ms
+    end_to_end_s           mean=   585.4 ms   max=  2504.3 ms
+    vs 250 ms update budget: scientific processing EXCEEDS (mean 434.7 ms, max 527.3 ms)
+
+== run 2: stress flood (speed=0) ==
+  results: 17/17 ok=True
+  schedule +125 exact=True, wall=8.40 s
+  timings (speed=0): 17 updates
+    receive_s              mean=    18.5 ms   max=   314.4 ms
+    buffer_s               mean=     0.2 ms   max=     0.6 ms
+    preprocess_s           mean=    19.0 ms   max=    28.9 ms
+    sloreta_s              mean=   432.5 ms   max=   730.3 ms
+    total_scientific_s     mean=   451.5 ms   max=   754.7 ms
+    end_to_end_s           mean=   493.9 ms   max=   785.6 ms
+    vs 250 ms update budget: scientific processing EXCEEDS (mean 451.5 ms, max 754.7 ms)
+
+== lifecycle ==
+  clean close: ok (states: ['connected', 'buffering', 'stopping', 'stopped', 'disconnected'], stream removed)
+  state sequence valid=True
+
+summary
+  all checks passed: True
+  NOTE: window=2 s / 1000 samples always; updates advance by 125 samples (87.5% overlap); windows are sample-driven, never restarted, never shrunk to 250 ms.
+  NOTE: preprocessing runs once per window on window + real FIR filter-length history (continuous context) — never independently on 250 ms chunks; the validated preprocess_window is unchanged.
+  NOTE: no model preparation occurs in the loop (anatomy/forward/inverse are prepared once above and reused).
+  NOTE: timing values are measurements on this machine; honest comparison against the 250 ms update budget is printed per run and no scientific-algorithm change is made to improve them.

@@ -1,0 +1,214 @@
+"""Integration tests for the sLORETA engine (Phase 5 scientific validation).
+
+The key test is a source-imaging round trip: a known cortical source is
+projected to sensor space through the prepared lead field, and sLORETA must
+localize the activity back to that source.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+
+import numpy as np
+import pytest
+
+from brain_sloreta.config import ScientificConfig, default_config
+from brain_sloreta.model import ForwardResult, prepare_inverse
+from brain_sloreta.sloreta import (
+    SloretaEngine,
+    SloretaError,
+    preprocess_window,
+    summarize_sources,
+)
+
+SFREQ = 500.0
+N_TIMES = 1000  # 2 s window
+
+
+@pytest.fixture(scope="session")
+def engine(forward_result: ForwardResult, forward_cache_config: ScientificConfig):
+    """Session-scoped sLORETA engine on the prepared inverse operator."""
+    inverse = prepare_inverse(
+        forward_result, forward_cache_config, bads=(), use_cache=True
+    )
+    return SloretaEngine(inverse, forward_cache_config)
+
+
+@pytest.fixture(scope="session")
+def planted_source(
+    forward_result: ForwardResult, standard_geometry
+) -> dict:
+    """Plant a source under the Cz electrode and simulate its sensor data."""
+    lf = forward_result.lead_field
+    source_rr = lf.source_rr
+    cz_pos = np.asarray(
+        standard_geometry.montage.get_positions()["ch_pos"]["Cz"], dtype=float
+    )
+    distances = np.linalg.norm(source_rr - cz_pos, axis=1)
+    src_idx = int(np.argmin(distances))
+
+    times = np.arange(N_TIMES) / SFREQ
+    envelope = np.hanning(N_TIMES)
+    waveform = np.sin(2.0 * np.pi * 10.0 * times) * envelope
+
+    normal = np.asarray(
+        forward_result.forward["source_nn"][3 * src_idx], dtype=float
+    )
+    gain_block = lf.data[:, 3 * src_idx : 3 * src_idx + 3]
+    sensor_data = gain_block @ np.outer(normal, waveform)
+
+    return {
+        "src_idx": src_idx,
+        "rr": source_rr[src_idx].copy(),
+        "sensor_data": sensor_data,
+        "waveform": waveform,
+    }
+
+
+class TestSourceRoundTrip:
+    def test_localizes_planted_source(
+        self,
+        engine: SloretaEngine,
+        planted_source: dict,
+        forward_result: ForwardResult,
+    ) -> None:
+        """sLORETA of noiseless synthetic data must peak near the true source."""
+        window = engine.estimate_window(planted_source["sensor_data"], t0=0.0)
+        recovered_idx = int(np.argmax(np.abs(window.data).max(axis=1)))
+        recovered_rr = forward_result.lead_field.source_rr[recovered_idx]
+        distance = float(np.linalg.norm(recovered_rr - planted_source["rr"]))
+        assert distance <= 0.015, (
+            f"recovered source is {distance * 1e3:.1f} mm from the true source"
+        )
+
+    def test_temporal_profile_matches_waveform_envelope(
+        self, engine: SloretaEngine, planted_source: dict
+    ) -> None:
+        window = engine.estimate_window(planted_source["sensor_data"])
+        recovered_idx = int(np.argmax(np.abs(window.data).max(axis=1)))
+        recovered_ts = window.data[recovered_idx]
+        # With pick_ori=None, MNE combines current components into a
+        # magnitude-like estimate: the time course tracks |waveform|.
+        correlation = float(
+            np.corrcoef(recovered_ts, np.abs(planted_source["waveform"]))[0, 1]
+        )
+        assert correlation > 0.8
+
+
+class TestEngineContract:
+    def test_window_shape(self, engine: SloretaEngine, planted_source: dict) -> None:
+        window = engine.estimate_window(planted_source["sensor_data"])
+        assert window.data.ndim == 2
+        assert window.data.shape[1] == N_TIMES
+        assert window.times.shape == (N_TIMES,)
+
+    def test_output_has_signal(
+        self, engine: SloretaEngine, planted_source: dict
+    ) -> None:
+        window = engine.estimate_window(planted_source["sensor_data"])
+        # scalar sLORETA estimates are signed; require non-trivial activity
+        assert np.abs(window.data).max() > 0.0
+
+    def test_output_finite(self, engine: SloretaEngine, planted_source: dict) -> None:
+        window = engine.estimate_window(planted_source["sensor_data"])
+        assert np.isfinite(window.data).all()
+
+    def test_ch_names_exposed(self, engine: SloretaEngine, forward_result) -> None:
+        assert engine.ch_names == forward_result.lead_field.ch_names
+
+    def test_rejects_wrong_channel_count(self, engine: SloretaEngine) -> None:
+        with pytest.raises(SloretaError, match="expected data shaped"):
+            engine.estimate_window(np.zeros((3, N_TIMES)))
+
+    def test_rejects_nonfinite_data(
+        self, engine: SloretaEngine, planted_source: dict
+    ) -> None:
+        bad = planted_source["sensor_data"].copy()
+        bad[0, 0] = np.nan
+        with pytest.raises(SloretaError, match="non-finite"):
+            engine.estimate_window(bad)
+
+    def test_rejects_single_sample(self, engine: SloretaEngine) -> None:
+        n_ch = len(engine.ch_names)
+        with pytest.raises(SloretaError, match="at least 2 samples"):
+            engine.estimate_window(np.zeros((n_ch, 1)))
+
+    def test_channel_order_is_significant(
+        self, engine: SloretaEngine, planted_source: dict
+    ) -> None:
+        """The engine must not silently reorder or symmetrize channels:
+        swapping two input rows must change the source estimate."""
+        base = engine.estimate_window(planted_source["sensor_data"])
+        swapped = planted_source["sensor_data"].copy()
+        swapped[[0, 1]] = swapped[[1, 0]]
+        permuted = engine.estimate_window(swapped)
+        assert not np.allclose(base.data, permuted.data)
+
+
+class TestPreprocessing:
+    def test_shape_preserved(self) -> None:
+        data = np.random.default_rng(0).standard_normal((18, N_TIMES))
+        out = preprocess_window(data, SFREQ)
+        assert out.shape == data.shape
+
+    def test_attenuates_50hz_line(self) -> None:
+        times = np.arange(N_TIMES) / SFREQ
+        line = np.sin(2.0 * np.pi * 50.0 * times)
+        data = np.tile(line, (18, 1))
+        out = preprocess_window(data, SFREQ)
+        # 50 Hz is above the 40 Hz high corner: strong attenuation expected
+        assert np.std(out) < 0.2 * np.std(data)
+
+    def test_passes_10hz(self) -> None:
+        times = np.arange(N_TIMES) / SFREQ
+        signal = np.sin(2.0 * np.pi * 10.0 * times)
+        data = np.tile(signal, (18, 1))
+        out = preprocess_window(data, SFREQ)
+        assert np.std(out) > 0.8 * np.std(data)
+
+    def test_rejects_1d(self) -> None:
+        with pytest.raises(SloretaError, match="2-D"):
+            preprocess_window(np.zeros(N_TIMES), SFREQ)
+
+    def test_finite_output(self) -> None:
+        data = np.random.default_rng(1).standard_normal((18, N_TIMES))
+        out = preprocess_window(data, SFREQ)
+        assert np.isfinite(out).all()
+
+    def test_preserves_channel_order(self) -> None:
+        """Each output row must remain the filtered version of the same
+        input row (no cross-channel mixing or reordering).
+
+        Uses distinct in-band frequencies per channel (5–14 Hz, all within
+        the 1–40 Hz passband) so rows are mutually near-orthogonal over the
+        window: a reordered output would decorrelate from its own input.
+        """
+        times = np.arange(N_TIMES) / SFREQ
+        freqs = np.linspace(5.0, 14.0, 18)
+        data = np.stack(
+            [np.sin(2.0 * np.pi * f * times) for f in freqs]
+        )
+        out = preprocess_window(data, SFREQ)
+        correlations = [
+            np.corrcoef(out[i], data[i])[0, 1] for i in range(18)
+        ]
+        assert np.all(np.asarray(correlations) > 0.9)
+        cross = np.corrcoef(out[0], data[1])[0, 1]
+        assert abs(cross) < 0.3
+
+    def test_config_driven_corners(self) -> None:
+        """Filtering must honour the configured bandpass, not a hard-coded
+        default: with h_freq=20 Hz, a 30 Hz signal must be attenuated."""
+        cfg = dataclasses.replace(default_config(), l_freq=1.0, h_freq=20.0)
+        times = np.arange(N_TIMES) / SFREQ
+        signal = np.sin(2.0 * np.pi * 30.0 * times)
+        data = np.tile(signal, (18, 1))
+        out = preprocess_window(data, SFREQ, cfg)
+        assert np.std(out) < 0.2 * np.std(data)
+
+
+class TestSummarize:
+    def test_keys(self, engine: SloretaEngine, planted_source: dict) -> None:
+        window = engine.estimate_window(planted_source["sensor_data"])
+        summary = summarize_sources(window)
+        assert {"max", "mean", "argmax_source"} <= set(summary)

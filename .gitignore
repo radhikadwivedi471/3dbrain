@@ -1,0 +1,107 @@
+# Byte-compiled / cache
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Model cache (large binary artifacts, rebuilt on demand)
+cache/**
+!cache/.gitkeep
+
+# Virtual environments
+.venv/
+venv/
+
+# Editors / OS
+.vscode/
+.idea/
+Thumbs.db
+@{FullName=D:\3dbrain\cache\anatomy\ed1b9545b16ad9d8d8a5b139dc02ac58b3b325476508c6b0b6e33fae59556b14\model-bem-sol.fif; Length@
+
+# Temporary Phase 9 rollback backup
+phase9_rollback_backup/
+
+# EEG recordings and generated scientific data
+*.eeg
+*.vhdr
+*.vmrk
+*.fif
+*.edf
+*.bdf
+*.set
+*.dat
+@=}
+@{FullName=D:\3dbrain\cache\anatomy\ed1b9545b16ad9d8d8a5b139dc02ac58b3b325476508c6b0b6e33fae59556b14\source-space-src.fif; Length@
+
+# Temporary Phase 9 rollback backup
+phase9_rollback_backup/
+
+# EEG recordings and generated scientific data
+*.eeg
+*.vhdr
+*.vmrk
+*.fif
+*.edf
+*.bdf
+*.set
+*.dat
+@=}
+@{FullName=D:\3dbrain\cache\forward\60c9e671da19e31432a964b15587a27360072acd1b9f02739f6921ed29f0a73c\solution-fwd.fif; Length@
+
+# Temporary Phase 9 rollback backup
+phase9_rollback_backup/
+
+# EEG recordings and generated scientific data
+*.eeg
+*.vhdr
+*.vmrk
+*.fif
+*.edf
+*.bdf
+*.set
+*.dat
+@=}
+@{FullName=D:\3dbrain\cache\forward\f62f2a4057ff358b76b915ac0bf202c9a588cd38d8f09854645a3ce6692e5485\solution-fwd.fif; Length@
+
+# Temporary Phase 9 rollback backup
+phase9_rollback_backup/
+
+# EEG recordings and generated scientific data
+*.eeg
+*.vhdr
+*.vmrk
+*.fif
+*.edf
+*.bdf
+*.set
+*.dat
+@=}
+@{FullName=D:\3dbrain\cache\inverse\0903d361e7b5b6ed893cfa2cbbefda195500a71332bd3c02b1fa1fa7e19c7708\inverse-inv.fif; Length@
+
+# Temporary Phase 9 rollback backup
+phase9_rollback_backup/
+
+# EEG recordings and generated scientific data
+*.eeg
+*.vhdr
+*.vmrk
+*.fif
+*.edf
+*.bdf
+*.set
+*.dat
+@=}
+@{FullName=D:\3dbrain\cache\inverse\e8d740f0c7c8dd67dd75708be541d31c220ffbe16e0ae435a79a29ca805c3cf6\inverse-inv.fif; Length@
+
+# Temporary Phase 9 rollback backup
+phase9_rollback_backup/
+
+# EEG recordings and generated scientific data
+*.eeg
+*.vhdr
+*.vmrk
+*.fif
+*.edf
+*.bdf
+*.set
+*.dat
+@=}

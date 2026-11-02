@@ -1,0 +1,76 @@
+Phase 7 LSL replay transport validation
+generated_utc: 2026-11-01T18:12:07.919769+00:00
+metadata convention: brain_sloreta.lsl/v1
+bounds: round-trip max|err| < 1e-07 V, sLORETA cosine > 0.9999
+
+recordings found: 7
+
+model: 32 channels -> sLORETA engine ready (shared by direct and LSL paths)
+
+== round-trip (speed=0, accelerated) ==
+  [eyeblinknishant] ok=True
+    samples +0, max|err|=9.313e-10 V, mean|err|=3.352e-10, rms=4.276e-10
+    effective rate=500.00 Hz (nominal 500), timestamps monotonic=True
+    metadata preserved=True, replay sent=2500/2500, receive=2500 in 0.03s
+  [jawclenchingnishant] ok=True
+    samples +0, max|err|=9.313e-10 V, mean|err|=3.325e-10, rms=4.258e-10
+    effective rate=500.00 Hz (nominal 500), timestamps monotonic=True
+    metadata preserved=True, replay sent=2500/2500, receive=2500 in 0.03s
+  [nishant2tratak18] ok=True
+    samples +0, max|err|=1.861e-09 V, mean|err|=3.540e-10, rms=4.650e-10
+    effective rate=500.00 Hz (nominal 500), timestamps monotonic=True
+    metadata preserved=True, replay sent=2500/2500, receive=2500 in 0.03s
+  [Yug_Dev_D1_baseline] ok=True
+    samples +0, max|err|=1.862e-09 V, mean|err|=2.090e-10, rms=2.973e-10
+    effective rate=500.00 Hz (nominal 500), timestamps monotonic=True
+    metadata preserved=True, replay sent=2500/2500, receive=2500 in 0.03s
+  [Yug_Dev_D1_baseline_Standing] ok=True
+    samples +0, max|err|=9.313e-10 V, mean|err|=2.656e-10, rms=3.445e-10
+    effective rate=500.00 Hz (nominal 500), timestamps monotonic=True
+    metadata preserved=True, replay sent=2500/2500, receive=2500 in 0.03s
+  [Yug_Dev_D1_Loading_Unloading_1] ok=True
+    samples +0, max|err|=9.312e-10 V, mean|err|=2.400e-10, rms=3.113e-10
+    effective rate=500.00 Hz (nominal 500), timestamps monotonic=True
+    metadata preserved=True, replay sent=2500/2500, receive=2500 in 0.03s
+  [Yug_Dev_D1_walking] ok=True
+    samples +0, max|err|=9.312e-10 V, mean|err|=2.444e-10, rms=3.214e-10
+    effective rate=500.00 Hz (nominal 500), timestamps monotonic=True
+    metadata preserved=True, replay sent=2500/2500, receive=2500 in 0.16s
+  worst max|err| across recordings: 1.862e-09 V
+
+== realtime cadence (speed=1.0) ==
+  [eyeblinknishant] ok=True
+    nominal duration=2.00s, receive duration=1.93s, wall (incl. handshake)=3.43s
+    effective receive rate=518.8 Hz, max|err|=9.310e-10 V
+
+== sLORETA direct vs LSL path (shared engine) ==
+  [eyeblinknishant] ok=True
+    stc shape=(8196, 1000), finite=True, cosine=0.999999999973
+    peak vertex: direct=469, lsl=469, same=True
+  [jawclenchingnishant] ok=True
+    stc shape=(8196, 1000), finite=True, cosine=0.999999999961
+    peak vertex: direct=158, lsl=158, same=True
+  [nishant2tratak18] ok=True
+    stc shape=(8196, 1000), finite=True, cosine=0.999999998962
+    peak vertex: direct=670, lsl=670, same=True
+  [Yug_Dev_D1_baseline] ok=True
+    stc shape=(8196, 1000), finite=True, cosine=0.999999999855
+    peak vertex: direct=255, lsl=255, same=True
+  [Yug_Dev_D1_baseline_Standing] ok=True
+    stc shape=(8196, 1000), finite=True, cosine=0.999999999831
+    peak vertex: direct=496, lsl=496, same=True
+  [Yug_Dev_D1_Loading_Unloading_1] ok=True
+    stc shape=(8196, 1000), finite=True, cosine=0.999999999922
+    peak vertex: direct=290, lsl=290, same=True
+  [Yug_Dev_D1_walking] ok=True
+    stc shape=(8196, 1000), finite=True, cosine=0.999999999946
+    peak vertex: direct=895, lsl=895, same=True
+  cosine similarity: min=0.999999998962, max=0.999999999973
+
+== lifecycle ==
+  handshake + clean close: ok (1 warmup attempts, stream removed after close)
+
+summary
+  all checks passed: True
+  NOTE: round-trip error is float32 LSL transport quantization (measured, bounded); no data is otherwise altered.
+  NOTE: sLORETA similarity compares the validated pipeline applied to identical data via two transports; real recordings provide no cortical ground truth, so no accuracy claims are made.

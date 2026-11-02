@@ -1,0 +1,357 @@
+# PROJECT STATUS
+
+## Current phase
+
+**Phase 8 — COMPLETE.** (Verified 2026-11-02.)
+Per the master spec stop condition, work pauses here — no Phase 9
+(no GUI/3D visualization, no EXE packaging, no hardware acquisition).
+
+`python -m pytest` — **293 passed, 0 failed, 0 errors** (full suite,
+MNE 1.11.0, pylsl 1.18.1, Python 3.11.9).
+
+## Completed work
+
+* Phase 0 — Project bootstrap
+  * Package layout `brain_sloreta/` with module boundaries per the master spec
+  * `pyproject.toml`, `requirements.txt`, `.gitignore`
+  * `tests/`, `config/`, `cache/`, `examples/` directories
+* Phase 1 — Configuration & foundation
+  * `config.py`: frozen `ScientificConfig` with full validation, MNE
+    `lambda2 = 1/snr²` convention, window/update sample helpers, fingerprint
+  * `logging_setup.py`: idempotent root-logger setup, optional file handler
+  * `eeg.py`: `CommonEEG` transport-agnostic data model with strict validation
+  * `main.py`: entry point (logging + config report; GUI in Phase 10)
+* Phase 2 — fsaverage + BEM + source space (`model.py`)
+  * fsaverage fetch (one-time; data local at
+    `D:\brain_sloreta\data\mne\MNE-fsaverage-data`, offline thereafter)
+  * 3-layer EEG BEM (0.30/0.006/0.30 S/m), verified FIFF-id conductivities
+  * oct6 white-surface source space, `add_dist=False`; 8196 sources (4098/hemi)
+* Phase 3 — Device Analyzer (`device.py`)
+  * `analyze_eeg()`: explicit issues for missing/ambiguous info; never
+    infers geometry from a device name
+  * `ElectrodeGeometry`: restricted dig montage + fiducials
+  * Standard-montage fallback only via explicit `montage_name` when it fully
+    covers the EEG channels
+  * `make_mne_info()` / `info_with_geometry()`
+* Phase 4 — Forward model, lead field, fingerprinted cache (`model.py`)
+  * Fingerprints: anatomy/geometry/forward (SHA-256 of canonical JSON,
+    µm-rounded positions); every cache dir carries a verified `meta.json`
+  * Cache layout: `cache/{anatomy,forward,inverse}/<fp>/` with MNE-convention
+    filenames (`-bem-sol.fif`, `-src.fif`, `-fwd.fif`, `-inv.fif`)
+  * Invalidation per master spec §15: geometry change → forward+inverse
+    rebuilt, anatomy reused
+  * `build_forward()`/`prepare_forward()`: `trans=None` (MNE ≥1.8 standard
+    montages are in the fsaverage/MRI frame), `LeadField` extraction with
+    finiteness/nonzero validation
+* Phase 5 — Inverse operator + sLORETA (`model.py`, `sloreta.py`)
+  * `build_inverse()`/`prepare_inverse()`:
+    - `mne.minimum_norm.make_inverse_operator`
+    - noise covariance: `mne.make_ad_hoc_cov` (diagonal, V1 decision)
+    - `loose="auto"` → MNE resolves to **0.2** for surface sources (build log:
+      "Applying loose dipole orientations to surface source spaces: 0.2";
+      stored `source_ori = 2` = free with orientation prior)
+    - `depth=0.8`, `fixed="auto"`, `rank=None`, `use_cps=True`
+    - average-reference projector added when geometry reference is
+      "average" (stored `op["projs"]`; rank 17 of 18)
+    - fingerprint `inverse_fingerprint` covers forward id, method, snr,
+      depth, loose, noise_cov, bads
+    - cache write/read via `mne.minimum_norm.{write,read}_inverse_operator`
+      with verified `meta.json`; cache hit round-trip tested
+  * `SloretaEngine.estimate_window()`: prepared inverse → `EvokedArray` →
+    projector applied → `apply_inverse(method="sLORETA", pick_ori=None)`;
+    MNE computes sLORETA noise normalization at apply time
+    (`noise_weight = reginv * sqrt(1 + sing²/λ²)`); rejects wrong shape,
+    non-finite, and <2-sample windows with `SloretaError`; channel order
+    is never reordered (test: swapping two rows changes the estimate)
+  * `preprocess_window()`: `mne.filter.filter_data` (zero-phase FIR,
+    firwin, 1–40 Hz from config) with 1 s reflect-padding, shape-preserving;
+    config-driven corners verified (h_freq=20 attenuates 30 Hz); 50 Hz
+    attenuated >80%, 10 Hz preserved >80%, channel order preserved
+  * **Scientific round trip**: source planted under Cz, projected through
+    the lead field, recovered by sLORETA at **2.69 mm** localization error
+    (threshold ≤15 mm) with temporal envelope correlation **1.0000**
+    (threshold >0.8)
+  * Tests: `test_inverse.py` (9), `test_sloreta.py` (18),
+    `test_fingerprints.py` (16), `test_forward.py` (10)
+* Phase 6 — Recorded-EEG validation on the project's local BrainVision
+  data (`recordings.py`, `tests/test_recorded_eeg.py`,
+  `examples/validate_phase6.py`)
+  * Recordings discovered at `D:\brain_sloreta\eeg data\` (7 complete
+    `.vhdr/.eeg/.vmrk` triplets; read-only; originals never modified);
+    path overridable via `BRAIN_SLORETA_RECORDINGS_DIR`
+  * `discover_recordings()` / `load_recording()` (MNE BrainVision reader)
+    / `recording_to_commoneeg()` / `extract_window()` /
+    `prepare_recorded_pipeline()` — the offline validation stack
+  * Pipeline validated end-to-end on all 7 recordings:
+    BrainVision → MNE reader → CommonEEG → Device Analyzer
+    (explicit `standard_1020` montage) → fingerprinted 32-ch forward
+    + inverse (project cache) → 1–40 Hz preprocessing → sLORETA
+  * Phase 6 reference decision: hardware reference is unknown/common
+    (documented analyzer warning); analysis uses **average reference**
+    (standard for 32-ch scalp EEG; inverse carries the matching
+    projector; rank 31 of 32 verified in MNE whitener logs)
+  * Representative windows validated per recording (start/middle/end;
+    baseline EC/EO marker windows; jaw-clench and walking windows):
+    all finite, shape (8196, 1000), determinism exact
+  * Stability: consecutive-window (0.25 s stride) source-map
+    correlations per recording (eyeblink 0.9915–0.9993; lowest 0.5133
+    on jawclenching — transient clench artifacts legitimately change
+    maps between windows)
+  * Performance: per-window preprocess+sLORETA **mean 563 ms,
+    max 689 ms** (window budget 2000 ms); real-time budgets are a
+    Phase 8 benchmarking concern
+  * Validation log: `validation/phase6_validation_log.txt`
+  * No source-localization *accuracy* claims from real data (no
+    cortical ground truth); empirical noise covariance NOT required by
+    this validation — remains the isolated designated refinement
+* Phase 7 — LSL replay transport (`lsl_replay.py`,
+  `tests/test_lsl_replay.py`, `examples/validate_phase7.py`,
+  `recordings.slice_commoneeg()`)
+  * Architecture (transport only, per master spec):
+    recorded CommonEEG → LSL Replay Outlet → LSL Receiver → CommonEEG
+    → same validated Device Analyzer / preprocessing / sLORETA engine;
+    LSL never leaks past the `CommonEEG` boundary
+  * Metadata convention `brain_sloreta.lsl/v1`: standard LSL fields
+    (name/type=`EEG`/source_id/srate/float32 + channel labels/types/units)
+    plus one JSON document under `desc/metadata_json` carrying reference,
+    coordinate_frame, bads, device metadata verbatim, and the montage
+    (positions + fiducials); deterministic, no plugin framework
+  * `ReplayOutlet`: lifecycle construct → `perform_handshake()` →
+    `start()` → `wait()`/`stop()` → `close()` (idempotent; drops the
+    outlet so no orphaned streams remain); `speed=1.0` nominal cadence,
+    `speed=0` accelerated, >1 accelerated; explicit per-sample nominal
+    timestamps (monotonic in every mode); measured stats (samples sent,
+    duration, effective rate)
+  * **Connect handshake** (Windows/pylsl 1.18 finding): `open_stream()`
+    can return before the data socket is ready, and samples pushed in
+    that window are silently dropped by liblsl (observed: 0..N missing
+    depending on timing). `perform_handshake()` therefore retries a
+    one-sample warmup push until the receiver observes it, then drains
+    leftovers — deterministic instead of timing-dependent; `start()`
+    refuses to run without it
+  * `LSLReceiver`: connect (`open_stream` + full metadata via
+    `inlet.info()` — network discovery returns an empty `desc`),
+    transport validation (shape/finiteness/strictly-increasing
+    timestamps/effective rate within `SFREQ_TOLERANCE`), `to_common_eeg()`
+    rebuilds the validated CommonEEG (montage included)
+  * `compare_roundtrip()` report: max/mean/RMS abs error, count
+    difference, channel order, timestamp monotonicity, effective rate
+  * Validation on all 7 local recordings (read-only):
+    - round-trip (5 s segments): **0 samples lost, worst max|err|
+      1.862e-9 V** (float32 LSL quantization of µV-scale EEG; bound
+      1e-7), channel order/types/reference/frame/bads/device metadata/
+      montage/sfreq all preserved, effective rate 500.00 Hz, timestamps
+      strictly monotonic at nominal cadence
+    - realtime cadence (`speed=1.0`, 2 s window): receive duration
+      1.93 s vs 2.00 s nominal, effective 518.8 Hz, exact round-trip
+    - sLORETA direct vs LSL-received (shared engine, same window):
+      cosine similarity **min 0.999999998962, max 0.999999999973**
+      (bound >0.9999), identical peak vertex on all 7 recordings,
+      all maps finite, shape (8196, 1000)
+    - lifecycle: handshake (1 warmup attempt), clean close removes the
+      stream (re-resolve times out), idempotent close
+  * Tests: `test_lsl_replay.py` (**60**) — metadata convention,
+    discovery (+negative timeouts), round-trip ×7 recordings,
+    sLORETA similarity ×7, realtime cadence, lifecycle, receiver
+    validation units, compare/slice helpers
+  * Validation log: `validation/phase7_validation_log.txt`
+  * No accuracy claims: similarity compares the validated pipeline on
+    identical data via two transports (transport equivalence, not
+    source-localization accuracy)
+* Phase 8 — Real-time EEG engine (`realtime.py`,
+  `lsl_replay.pull_available()`, `tests/test_realtime.py`,
+  `examples/validate_phase8.py`)
+  * Locked parameters: window 2.0 s = **1000 samples**, update 0.25 s =
+    **125 samples**, sfreq 500 Hz, 87.5 % overlap; no window shrinking
+  * Sample-driven schedule: process when `total >= next_start + 1000`,
+    then `next_start += 125` — window starts always land on multiples
+    of 125; data bursts are caught up back-to-back (no dropped or
+    restarted windows)
+  * Rolling buffer (`RollingBuffer`): ring of capacity 16384 samples,
+    absolute index `s -> s % capacity`; channel order/types/sfreq/
+    reference/frame/bads/device metadata/montage seeded from the first
+    `CommonEEG` and enforced afterwards (reorder or timestamp
+    regression rejected loudly); overrun drops windows and counts them
+    in `stats.windows_skipped`
+  * Continuous preprocessing context: every call to the validated
+    `preprocess_window()` wraps the window with a **context** of
+    `context_samples = FIR length = 1651 samples` (derived at runtime
+    from `mne.filter.create_filter`, 1–40 Hz @ 500 Hz) on the left,
+    filters the widened slice, then takes the last 1000 columns —
+    per-call widths 1000 (first window, no history yet), 1125, 1250,
+    … up to 2651; the science function itself is unchanged
+  * State machine: `DISCONNECTED -> CONNECTED -> BUFFERING -> READY ->
+    PROCESSING -> READY -> STOPPING -> STOPPED -> DISCONNECTED`
+    (close); `state_history` cleared on `start()`; `_set_state`
+    suppresses running-state transitions once `stop_event` is set
+    (stop-race fix); `stop(timeout=10)` idempotent and joins the
+    thread (raises on orphan); `close()` = stop + source close
+  * Model preparation (anatomy/forward/inverse) stays **outside** the
+    engine — `RealtimeEngine` receives a ready `SloretaEngine` +
+    `SampleSource`; the loop only does buffer → preprocess → estimate
+  * Timing breakdown per result: `receive_s`, `buffer_s`,
+    `preprocess_s`, `sloreta_s`, `total_scientific_s`,
+    `end_to_end_s`; plus `RealtimeStats` (n_updates, n_errors,
+    samples_received, windows_skipped, dropped_results,
+    first_result_latency_s, mean/max aggregates)
+  * LSL: new `LSLReceiver.pull_available(max_samples, timeout)`
+    accumulates sub-sample pulls without discarding surplus (the
+    existing `receive()` discards anything beyond the requested count
+    and is unchanged) — transport-only change, no science touched
+  * Validation (`examples/validate_phase8.py`, log
+    `validation/phase8_validation_log.txt`, **all checks passed**):
+    - cadence run (`speed=1.0`, 3000-sample segment): **17/17**
+      windows, first result latency 2.50 s (2.0 s buffering + compute),
+      schedule **exact +125**, first result shape (8196, 1000), all
+      finite, 0 skipped, 0 errors
+    - stress run (`speed=0` flood): 17/17, schedule exact +125,
+      wall 8.40 s, 0 skipped, 0 errors (catch-up path)
+    - **honest performance**: scientific processing
+      **EXCEEDS the 250 ms update budget** (cadence mean 434.7 ms /
+      max 527.3 ms; stress mean 451.5 ms / max 754.7 ms; matches the
+      Phase 6 measurement of mean 563 ms) — reported as measured, no
+      algorithm changes made to flatter the numbers
+    - lifecycle: clean close (states connected → buffering → stopping
+      → stopped → disconnected, stream removed from discovery)
+  * Tests: `test_realtime.py` (**27**) — all 18 required test points
+    (rolling buffer, sample schedule, catch-up, preprocessing context
+    spy, engine loop, state machine, timing/stats, first-result
+    contract, LSL integration × real recordings) plus extras; unit
+    tests use a fake source + 18-ch session pipeline, integration
+    tests replay real recordings through Phase 7 LSL; real
+    `SloretaEngine` everywhere, no stubbed science
+  * Known limitation: at 435–452 ms mean scientific cost the engine
+    cannot sustain the nominal 250 ms cadence end-to-end; results are
+    still correct and complete (every 125-sample advance is produced),
+    but wall-clock output rate is ~2× nominal — a Phase 9+ concern
+    (batching/GPU/optimization), not a correctness defect
+
+## Test inventory (full suite = 293)
+
+| Module | Tests | Covers |
+|---|---|---|
+| `test_config.py` | 24 | ScientificConfig validation, lambda2, fingerprint dict |
+| `test_eeg.py` | 18 | CommonEEG model |
+| `test_device.py` | 15 | Device Analyzer, geometry, info building |
+| `test_fingerprints.py` | 16 | fingerprint stability/invalidation, cache meta |
+| `test_forward.py` | 10 | forward build, lead field, cache round-trip |
+| `test_inverse.py` | 9 | inverse operator, cache, fingerprint invalidation |
+| `test_sloreta.py` | 18 | engine contract, preprocessing, round-trip |
+| `test_recorded_eeg.py` | 84 | Phase 6: real recordings load/metadata/analyzer/pipeline/stability/timing |
+| `test_lsl_replay.py` | 60 | Phase 7: LSL metadata/discovery/round-trip/cadence/sLORETA-similarity/lifecycle/receiver validation |
+| `test_realtime.py` | 27 | Phase 8: rolling buffer, +125 schedule, catch-up, preprocessing context, engine loop, state machine, timing/stats, LSL integration |
+| `test_model_anatomy.py` | 9 | fsaverage, BEM, oct6 source space |
+| `test_logging.py` | 3 | logging setup |
+
+## Environment notes (MNE 1.11 API, verified)
+
+* `mne.datasets.fetch_fsaverage()` returns `subjects_dir / "fsaverage"`
+  (since 1.8) → pass `.parent` as `subjects_dir` to model builders.
+* `ConductorModel` solved surfaces live in `bem["surfs"]`, keyed by FIFF ids.
+* Source spaces: `type == "surf"`, hemisphere via `id`
+  (101/102); src coords in meters vs FreeSurfer surfaces in mm.
+* Built-in standard montages report `coord_frame="mri"` → forward uses
+  `trans=None`.
+* `apply_inverse` `pick_ori` accepts only `None`/`'normal'`/`'vector'`;
+  loose=0.2 + `pick_ori=None` yields magnitude-like scalar estimates
+  (time course tracks |waveform| — verified corr = 1.0).
+* `mne.minimum_norm.{read,write}_inverse_operator`; forward's embedded
+  `Info` lacks `projs` → build inverse Info with `create_info` +
+  `RawArray.set_eeg_reference(projection=True)`.
+* `mne.filter.create_filter` returns a time-domain FIR kernel (no
+  `output=` kwarg in 1.11); use `mne.filter.filter_data` for windowed
+  filtering.
+* `InverseOperator` dict has `noisenorm` (not `noise_norm`); sLORETA
+  factors are computed at apply time, not at operator-construction time.
+* Inverse `methods` field stores the modality code (`FIFFV_MNE_EEG`),
+  not the solver name; the solver is applied via the `method` argument.
+* BrainVision: `read_raw_brainvision` gives data in volts, all-EEG
+  channels, monotonic times (LostSamples markers become annotations,
+  timestamps stay contiguous); the header `[Coordinates]` section is not
+  parsed by MNE and its format is ambiguous → explicit standard_1020
+  fallback (all GLACS-32 names covered).
+
+## Environment notes (pylsl 1.18 API, verified)
+
+* `resolve_byprop(prop, value, minimum=1, timeout=...)` (there is no
+  `resolve_stream`; bulk discovery is `resolve_streams(wait_time)`).
+* `StreamInfo.desc()` returns a pugixml element: only
+  `append_child_value(name, value)` / `child_value(name)` — no
+  `add_child`/`add_text`.
+* Stream discovery on the network returns a StreamInfo with an **empty
+  `desc`** (channel labels/types/units and metadata JSON are missing);
+  fetch the full metadata with `inlet.info()` **after** `open_stream()`.
+* `StreamOutlet.push_chunk(x, timestamp=...)`: the parameter is
+  `timestamp` (singular) and accepts a per-sample list of floats;
+  a float is the capture time of the most recent sample (earlier ones
+  derived backward — non-monotonic across fast chunks, so use lists).
+* `open_stream()` can return before the data socket is ready; samples
+  pushed in that window are silently dropped by liblsl → the connect
+  handshake (retry warmup until observed) is mandatory (Phase 7 finding).
+* `del outlet` removes the stream (verified: re-resolve times out);
+  inlet teardown after outlet removal logs a harmless
+  "Stream transmission broke off … re-connecting" message.
+* LSL transports `float32`: round-trip error vs float64 source data is
+  quantization-level (measured ≤1.862e-9 V on µV EEG).
+
+## Known V1 limitations
+
+* **Noise covariance is ad-hoc diagonal** (`mne.make_ad_hoc_cov`).
+  Empirical resting-noise covariance remains the isolated designated
+  refinement (config isolates `noise_cov`); Phase 6 real-data validation
+  did not demonstrate that it is required.
+* Real recordings provide no cortical ground truth: Phase 6 validates
+  correctness/stability only, never accuracy.
+* The recordings' hardware reference is unknown (warning documented);
+  analysis uses average reference (Phase 6 decision).
+* GLACS-32 electrode positions from the `.vhdr` `[Coordinates]` section
+  are not used (ambiguous format, `.bvef` file absent); standard_1020
+  positions approximate the cap layout.
+* Zero-phase FIR window filtering (with reflect-padding) is appropriate
+  for V1 offline-quality windows; causal stateful filtering may replace it
+  after Phase 8 latency benchmarking.
+* **Phase 8 real-time budget exceeded (honest measurement)**: scientific
+  processing (preprocess + sLORETA) averages ~435–452 ms, ~2× the 250 ms
+  update budget; every window is still produced on the exact +125
+  schedule, but wall-clock result cadence is ~2× nominal. No algorithm
+  changes were made to improve timing — optimization is deferred.
+* LSL transports float32: round-trip error is float32 quantization
+  (measured ≤1.862e-9 V; bounded by test at 1e-7 V) — not bit-exact
+  float64, but scientifically negligible (sLORETA cosine ≥0.9999999989).
+* The connect handshake assumes liblsl's drop-before-socket-ready
+  behavior; it is a transport-level workaround, not part of the science.
+
+## Next step
+
+Per the master spec stop condition: **STOP after Phase 8.** Phase 9
+(GUI/3D visualization, EXE packaging, live hardware) must be explicitly
+requested before any further work.
+
+## Important scientific decisions
+
+* Anatomy, source space, BEM conductivity and inverse method are locked
+  per the master spec; only `fsaverage`, `oct6`, `(0.30, 0.006, 0.30)` and
+  `sLORETA` are accepted in V1 (enforced in `ScientificConfig`).
+* `CommonEEG` is the only data structure crossing from acquisition into
+  the scientific engine; LSL never leaks past `eeg.py`.
+* No fake/placeholder science anywhere: unsupported steps fail loudly.
+* Inverse preparation (like forward) is startup-only; the real-time loop
+  (Phase 8) receives windows + a prepared engine only.
+* Cache reuse is gated by verified `meta.json` fingerprint records —
+  never by filename alone (master spec §14).
+* Phase 6: real recordings are validated read-only; geometry comes from
+  an explicitly configured standard montage (never inferred from the
+  device name); unknown hardware reference is flagged, and the analysis
+  reference (average) is a documented decision, not an assumption.
+* Phase 7: LSL is a transport only — the scientific engine is unchanged
+  and never sees LSL types; every stream carries the
+  `brain_sloreta.lsl/v1` metadata convention so `to_common_eeg()` can
+  reject unknown formats loudly instead of guessing; replay timestamps
+  are the nominal cadence (measurement of transport, not wall clock).
+* Phase 8: the real-time loop is sample-driven, not timer-driven —
+  windows are defined by absolute sample indices (multiples of 125) so
+  the 2 s/0.25 s contract holds regardless of wall-clock jitter;
+  preprocessing context grows to the FIR length (1651 samples) so every
+  call to the validated `preprocess_window()` sees a correctly filtered
+  history; model preparation stays startup-only; timing is measured and
+  reported honestly even though it exceeds the 250 ms budget.

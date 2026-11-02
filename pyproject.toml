@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "brain-sloreta"
+version = "0.1.0"
+description = "Real-time EEG source localization (sLORETA) desktop application"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "mne>=1.6,<2",
+    "numpy>=1.26",
+    "scipy>=1.11",
+    "PySide6>=6.5",
+    "pylsl>=1.16",
+    "mne-lsl>=1.0",
+    "matplotlib>=3.7",
+    "pyvista>=0.43",
+    "pyvistaqt>=0.11",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+]
+
+[tool.setuptools.packages.find]
+include = ["brain_sloreta*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
