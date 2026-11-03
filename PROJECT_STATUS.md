@@ -356,7 +356,12 @@ MNE 1.11.0, pylsl 1.18.1, Python 3.11.9).
   onscreen window. Constant data passed to `add_data` needs a
   `fmin < fmid < fmax` span (or an explicit clim), otherwise MNE raises
   "min must be < mid". On this machine an onscreen full-mesh update
-  costs ~0.7–1.8 s (independent of `smoothing_steps`).
+  costs ~0.7–1.8 s (independent of `smoothing_steps`). After
+  `remove_data()`, VTK framebuffer readback (`Brain.screenshot()`,
+  `save_image()`, `vtkWindowToImageFilter`) returns all-black even
+  though the window still displays correctly (`QScreen.grabWindow`
+  captures the live content) — validation screenshots therefore use the
+  Qt window grab.
 
 ## Environment notes (pylsl 1.18 API, verified)
 

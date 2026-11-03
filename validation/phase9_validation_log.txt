@@ -1,5 +1,5 @@
 Phase 9 real-data 3D cortex visualization validation
-generated_utc: 2026-11-03T07:12:41.170128+00:00
+generated_utc: 2026-11-03T07:19:08.528445+00:00
 locked parameters: sfreq=500 Hz, window=1000 samples, update=125 samples, windows_to_visualize=5
 subjects_dir: D:\3dbrain\data\mne\MNE-fsaverage-data
   local fsaverage surfaces: ok (lh.inflated, rh.inflated)
@@ -8,26 +8,26 @@ recordings found: 7 in D:\3dbrain\eeg data
   recording: 32 channels, 500 Hz, 18580 samples
   source space: 8196 sources (LH=4098, RH=4098)
   prepared inverse reused (no model preparation in the loop)
-  LSL replay stream: phase9-validation-fbcd9aedd5ad (1500 real samples, speed=1.0)
-  viewer: ONE persistent Brain instance (id=0x2c6d3433290)
+  LSL replay stream: phase9-validation-8d52955b8591 (1500 real samples, speed=1.0)
+  viewer: ONE persistent Brain instance (id=0x1d1f252fb10)
   viewer hemispheres: ('lh', 'rh')
-    update 1: sequence=0 window=0:1000 reduction=48.8 ms render=1718.4 ms latency=1784.1 ms hemi_layers=2 vertices_verified=True
-      screenshot: phase9_update_01.png
-    update 2: sequence=2 window=250:1250 reduction=61.0 ms render=1057.7 ms latency=1902.2 ms hemi_layers=2 vertices_verified=True
-    update 3: sequence=4 window=500:1500 reduction=50.4 ms render=744.0 ms latency=1168.3 ms hemi_layers=2 vertices_verified=True
-      screenshot: phase9_update_last.png
+    update 1: sequence=0 window=0:1000 reduction=56.9 ms render=1783.3 ms latency=1866.5 ms hemi_layers=2 vertices_verified=True
+      screenshot: phase9_update_01.png (826x826)
+    update 2: sequence=3 window=375:1375 reduction=60.8 ms render=803.4 ms latency=1357.0 ms hemi_layers=2 vertices_verified=True
+    update 3: sequence=4 window=500:1500 reduction=46.5 ms render=717.3 ms latency=1319.7 ms hemi_layers=2 vertices_verified=True
+      screenshot: phase9_update_last.png (826x826)
   engine stopped cleanly (updates=5, errors=0)
-  activity change: LH max|delta|=1.609e+01, RH max|delta|=1.492e+01
+  activity change: LH max|delta|=1.234e+01, RH max|delta|=1.074e+01
 
 visualization timing (separate from Phase 8 scientific timing)
   n_updates             : 3
-  mean update (render)  : 1173.4 ms
-  max  update (render)  : 1718.4 ms
-  mean latency (queue+render): 1618.2 ms
-  max  latency          : 1902.2 ms
+  mean update (render)  : 1101.3 ms
+  max  update (render)  : 1783.3 ms
+  mean latency (queue+render): 1514.4 ms
+  max  latency          : 1866.5 ms
   dropped (superseded)  : 2
   errors                : 0
-  Phase 8 scientific timing (unchanged): mean total 709.9 ms
+  Phase 8 scientific timing (unchanged): mean total 674.0 ms
 
 checks
   updates_visualized: True
@@ -41,5 +41,5 @@ checks
   viewer_closed: True
 
 real-data validation (no synthetic EEG/source estimates): True
-duration_s: 15.7
+duration_s: 13.8
 all checks passed: True

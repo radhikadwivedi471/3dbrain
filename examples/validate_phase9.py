@@ -34,6 +34,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
+from PyQt5.QtWidgets import QApplication
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -184,6 +185,34 @@ def main() -> int:
         screenshots: list[Path] = []
         deadline = time.perf_counter() + 120.0
 
+        def save_screenshot(name: str) -> Path | None:
+            """Capture the actual onscreen window (Qt grab, not VTK readback).
+
+            VTK framebuffer readback goes black after ``remove_data()`` on
+            this machine; grabbing the shown window content is reliable.
+            """
+            path = PROJECT_ROOT / "validation" / name
+            brain_plotter = viewer.brain.plotter
+            try:
+                brain_plotter.render()
+            except Exception:
+                pass
+            app = QApplication.instance()
+            if app is not None:
+                app.processEvents()
+            time.sleep(0.3)
+            try:
+                window = brain_plotter.window()
+                pixmap = app.primaryScreen().grabWindow(int(window.winId()))
+                if pixmap.isNull() or not pixmap.save(str(path)):
+                    log(f"      screenshot unavailable: {path.name}")
+                    return None
+                log(f"      screenshot: {path.name} ({pixmap.width()}x{pixmap.height()})")
+                return path
+            except Exception as exc:
+                log(f"      screenshot unavailable: {exc}")
+                return None
+
         def record(timings) -> None:
             idx = len(reduced_history) + 1
             result = bridge.last_pumped_result
@@ -203,14 +232,14 @@ def main() -> int:
                 f"latency={timings.latency_s * 1000:.1f} ms "
                 f"hemi_layers={n_layers} vertices_verified={timings.vertices_verified}"
             )
-            if idx in (1, N_WINDOWS):
-                try:
-                    png = PROJECT_ROOT / "validation" / f"phase9_update_{idx:02d}.png"
-                    viewer.brain.save_image(png)
+            if idx == 1:
+                png = save_screenshot(f"phase9_update_{idx:02d}.png")
+                if png is not None:
                     screenshots.append(png)
-                    log(f"      screenshot: {png.name}")
-                except Exception as exc:  # windowing dependent, non-fatal
-                    log(f"      screenshot unavailable: {exc}")
+            if result.sequence == N_WINDOWS - 1:
+                png = save_screenshot("phase9_update_last.png")
+                if png is not None:
+                    screenshots.append(png)
 
         # pump the newest estimate on the GUI thread while the engine runs;
         # each frame stays visible for the real render/arrival interval
@@ -235,14 +264,6 @@ def main() -> int:
         while (timings := bridge.pump()) is not None:
             record(timings)
 
-        if len(reduced_history) > 1:
-            try:
-                png = PROJECT_ROOT / "validation" / "phase9_update_last.png"
-                viewer.brain.save_image(png)
-                screenshots.append(png)
-                log(f"      screenshot: {png.name}")
-            except Exception as exc:
-                log(f"      screenshot unavailable: {exc}")
         if engine.error is not None:
             raise RuntimeError(f"realtime engine error: {engine.error!r}")
         log(f"  engine stopped cleanly (updates={engine.stats.n_updates}, "
