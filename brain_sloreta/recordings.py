@@ -60,14 +60,18 @@ class RecordingInfo:
 
 
 def default_recordings_dir() -> Path:
-    """Return the local recordings directory (env override supported)."""
+    """Return the active project's local recordings directory.
+
+    Priority: the ``BRAIN_SLORETA_RECORDINGS_DIR`` environment variable,
+    then ``<project root>/eeg data`` (the Phase 9 location). No path
+    outside the active project is consulted.
+    """
     env = os.environ.get(RECORDINGS_DIR_ENV)
     if env:
         return Path(env)
-    # Sibling of the project root: <parent>\brain_sloreta\eeg data
     from brain_sloreta.config import PROJECT_ROOT
 
-    return PROJECT_ROOT.parent / "brain_sloreta" / "eeg data"
+    return PROJECT_ROOT / "eeg data"
 
 
 def discover_recordings(directory: Path | None = None) -> tuple[RecordingInfo, ...]:

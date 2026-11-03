@@ -2,11 +2,11 @@
 
 ## Current phase
 
-**Phase 8 — COMPLETE.** (Verified 2026-11-02.)
-Per the master spec stop condition, work pauses here — no Phase 9
-(no GUI/3D visualization, no EXE packaging, no hardware acquisition).
+**Phase 9 — COMPLETE.** (Verified 2026-11-03.)
+Per the master spec stop condition, work pauses here — no Phase 10
+(no full GUI shell, no EXE packaging, no live hardware acquisition).
 
-`python -m pytest` — **293 passed, 0 failed, 0 errors** (full suite,
+`python -m pytest` — **338 passed, 0 failed, 0 errors** (full suite,
 MNE 1.11.0, pylsl 1.18.1, Python 3.11.9).
 
 ## Completed work
@@ -225,8 +225,82 @@ MNE 1.11.0, pylsl 1.18.1, Python 3.11.9).
     still correct and complete (every 125-sample advance is produced),
     but wall-clock output rate is ~2× nominal — a Phase 9+ concern
     (batching/GPU/optimization), not a correctness defect
+* Phase 9 — 3D cortex visualization on fsaverage
+  (`visualization.py`, `tests/test_visualization.py`,
+  `examples/validate_phase9.py`; `WindowResult.vertices`,
+  `SourceWindow.vertices`, `recordings.default_recordings_dir()`)
+  * Scope: renders the Phase 8 `WindowResult` on ONE persistent MNE
+    `Brain`; it never receives EEG, never preprocesses, never builds a
+    forward/inverse and never runs sLORETA
+  * Exact vertex mapping (never assumed): `SourceWindow` now carries the
+    `stc.vertices` it was produced with; `WindowResult.vertices`
+    propagates them; `CortexViewer` compares BOTH hemispheres
+    element-wise (`np.array_equal`) with the source space `vertno`
+    arrays and raises `VisualizationError` on mismatch, reversal,
+    permutation or wrong shape. Mismatched shapes/rows and non-finite
+    values are rejected; every `add_data` call uses the verified
+    per-hemisphere vertex arrays.
+  * Verified data facts (Phase 9): `src[hemi]['rr'][vertno]` matches the
+    forward lead-field `source_rr` rows (max diff 0.0); inverse `src`
+    `vertno` equals the anatomy `vertno`; oct6 uses the SAME vertex
+    numbering on both hemispheres, so hemisphere identity comes from the
+    per-hemisphere `add_data(hemi=...)` call, not from the numbers.
+  * Threading: every MNE/VTK operation happens on the rendering (GUI)
+    thread — `CortexViewer` records the thread that created it and
+    rejects calls from any other thread; the Phase 8 worker calls the
+    bridge's `on_result`, which only stores the newest pending estimate
+    (latest-only, no queue/backlog) and never touches VTK; `pump()`
+    renders the pending estimate on the GUI thread. Superseded estimates
+    are counted (`dropped_count`), never queued.
+  * Lifecycle/state: `ViewerState` `DISCONNECTED -> READY -> UPDATING ->
+    READY`; any failure while updating restores `READY` (a bad frame can
+    never leave the viewer stuck in `UPDATING`) and counts `n_errors`.
+    `close()` is idempotent and closes the single Brain; the viewer is
+    reusable across updates and never constructs a second Brain.
+  * Timing separation: `VisualizationTimings` (`reduction_s`,
+    `update_s`, `latency_s` = receipt at `on_result` -> render done) and
+    `VisualizationStats` (n_updates/n_dropped/n_errors/mean/max) are
+    independent of Phase 8 scientific timing, which is untouched.
+  * Recording discovery: `default_recordings_dir()` resolves the active
+    project's `D:\3dbrain\eeg data` only (env override still first); the
+    old sibling path is no longer consulted. Subject data: cached local
+    fsaverage only (no downloads, no network fallback).
+  * Validation (`examples/validate_phase9.py`, log
+    `validation/phase9_validation_log.txt`, **all checks passed**):
+    real recording `eyeblinknishant` -> standard_1020 analyzer -> cached
+    anatomy/forward/inverse -> Phase 7 LSL replay (real 1500 samples,
+    `speed=1.0`) -> Phase 8 `RealtimeEngine` -> bridge -> visible
+    onscreen Brain. Produced 5/5 engine updates in 16.5 s wall; 3 were
+    rendered (2 superseded by the latest-only design, reported as
+    dropped=2, errors=0, no backlog); both hemispheres present
+    (`brain._actors['data'] == 2` after every update); LH/RH activity
+    changed between frames (max|delta| 12.3 / 10.7); vertices verified
+    on every rendered frame; one persistent Brain instance; screenshots
+    `validation/phase9_update_01.png` and `phase9_update_last.png`;
+    clean shutdown (stream removed, viewer closed). No synthetic EEG or
+    synthetic source estimates anywhere.
+  * Measured visualization cost (honest): reduction 47–80 ms; render
+    0.7–1.8 s per frame on this machine (onscreen, full inflated mesh);
+    full latency (queue + render) mean 1.42 s, max 1.86 s. At scientific
+    cadence (~0.7 s) the newest-only viewer intentionally drops
+    superseded frames instead of falling behind — displayed frames are
+    always the newest estimate.
+  * Tests: `test_visualization.py` (**45**) — init/local-subjects/no
+    network, both hemispheres receiving data, exact vertex mapping
+    (source rows vs anatomical positions, real estimate, mismatched/
+    reversed/permuted/wrong-shape rejection), dimension and non-finite
+    rejection with state recovery, reductions, persistent Brain
+    identity/no actor accumulation, lifecycle/close/timing isolation,
+    isolation from science/acquisition (no SloretaEngine/preprocess/
+    model builders/LSL/recording imports), bridge latest-only,
+    worker-thread non-rendering, foreign-thread rejection, error
+    results ignored, latency recording and close semantics
+  * Note: in the validation script the engine stops only when the
+    driver calls `stop()` (Phase 8 behavior); the driver therefore
+    exits its pump loop as soon as all expected windows were produced
+    and the pending slot is empty — no idle waiting.
 
-## Test inventory (full suite = 293)
+## Test inventory (full suite = 338)
 
 | Module | Tests | Covers |
 |---|---|---|
@@ -240,6 +314,7 @@ MNE 1.11.0, pylsl 1.18.1, Python 3.11.9).
 | `test_recorded_eeg.py` | 84 | Phase 6: real recordings load/metadata/analyzer/pipeline/stability/timing |
 | `test_lsl_replay.py` | 60 | Phase 7: LSL metadata/discovery/round-trip/cadence/sLORETA-similarity/lifecycle/receiver validation |
 | `test_realtime.py` | 27 | Phase 8: rolling buffer, +125 schedule, catch-up, preprocessing context, engine loop, state machine, timing/stats, LSL integration |
+| `test_visualization.py` | 45 | Phase 9: exact vertex mapping, both hemispheres, dims/non-finite, lifecycle/state recovery, single Brain, latest-only bridge, GUI-thread rendering, timing isolation, science/acquisition isolation |
 | `test_model_anatomy.py` | 9 | fsaverage, BEM, oct6 source space |
 | `test_logging.py` | 3 | logging setup |
 
@@ -270,6 +345,18 @@ MNE 1.11.0, pylsl 1.18.1, Python 3.11.9).
   timestamps stay contiguous); the header `[Coordinates]` section is not
   parsed by MNE and its format is ambiguous → explicit standard_1020
   fallback (all GLACS-32 names covered).
+* Brain API (Phase 9, verified): `Brain.add_data(remove_existing=...)`
+  accepts only `None` (no `True`); the reliable layer counter is
+  `brain._actors['data']` (2 after updating both hemispheres, 0 after
+  `remove_data()`), whereas `plotter.actors` is unreliable; after
+  `remove_data()` `brain.data` keeps stale hemi keys. Offscreen mode
+  (`MNE_3D_OPTION_OFFSCREEN=true` + `pv.OFF_SCREEN=True` +
+  `Brain(show=False)`) works, but `brain.screenshot()`/`save_image()`
+  raise `RenderWindowUnavailable` offscreen — screenshots require an
+  onscreen window. Constant data passed to `add_data` needs a
+  `fmin < fmid < fmax` span (or an explicit clim), otherwise MNE raises
+  "min must be < mid". On this machine an onscreen full-mesh update
+  costs ~0.7–1.8 s (independent of `smoothing_steps`).
 
 ## Environment notes (pylsl 1.18 API, verified)
 
@@ -320,12 +407,26 @@ MNE 1.11.0, pylsl 1.18.1, Python 3.11.9).
   float64, but scientifically negligible (sLORETA cosine ≥0.9999999989).
 * The connect handshake assumes liblsl's drop-before-socket-ready
   behavior; it is a transport-level workaround, not part of the science.
+* **Visualization display rate (honest measurement)**: onscreen full-mesh
+  rendering costs ~0.7–1.8 s per frame on the validation machine, slower
+  than both the 0.25 s nominal and the ~0.7 s measured scientific
+  cadence. The latest-only design guarantees the newest estimate is
+  shown and never accumulates a backlog, but intermediate frames are
+  deliberately superseded (validation: 3 rendered, 2 dropped out of 5).
+  Rendering optimization, reduced mesh density or GPU acceleration is
+  deferred; it is not a correctness defect.
+* `brain.screenshot()`/`save_image()` fail in offscreen mode
+  (`RenderWindowUnavailable`); automated screenshot validation requires
+  an onscreen window. Offscreen rendering itself is supported and used
+  by the test suite.
+* Camera/view manipulation, interactive colormap controls and the full
+  desktop shell are out of scope for Phase 9 (Phase 10).
 
 ## Next step
 
-Per the master spec stop condition: **STOP after Phase 8.** Phase 9
-(GUI/3D visualization, EXE packaging, live hardware) must be explicitly
-requested before any further work.
+Per the master spec stop condition: **STOP after Phase 9.** Phase 10
+(full GUI shell, EXE packaging, live hardware acquisition) must be
+explicitly requested before any further work.
 
 ## Important scientific decisions
 
@@ -355,3 +456,12 @@ requested before any further work.
   call to the validated `preprocess_window()` sees a correctly filtered
   history; model preparation stays startup-only; timing is measured and
   reported honestly even though it exceeds the 250 ms budget.
+* Phase 9: the viewer is a pure consumer of the Phase 8 `WindowResult`
+  (no science/acquisition imports); source rows are mapped to mesh
+  vertices only after an exact element-wise comparison with the source
+  space `vertno` arrays (row order is never assumed); all MNE/VTK calls
+  happen on the rendering thread, with the worker thread restricted to
+  overwriting a single "latest" slot; a failed update always restores
+  `READY`; visualization timing is measured separately from (and never
+  perturbs) Phase 8 scientific timing; display drops superseded frames
+  rather than building a backlog.

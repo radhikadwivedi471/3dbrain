@@ -30,17 +30,28 @@ from brain_sloreta.sloreta import (
     SourceWindow,
     preprocess_window,
 )
+from brain_sloreta.visualization import (
+    CortexViewer,
+    RealtimeCortexBridge,
+    ViewerState,
+    VisualizationConfig,
+    VisualizationError,
+    VisualizationStats,
+    VisualizationTimings,
+)
 
 __all__ = [
     "analyze_eeg",
     "build_forward",
     "build_inverse",
     "CommonEEG",
+    "CortexViewer",
     "default_config",
     "ForwardResult",
     "get_logger",
     "InverseResult",
     "LslStreamSource",
+    "RealtimeCortexBridge",
     "RealtimeEngine",
     "RealtimeError",
     "RealtimeState",
@@ -49,7 +60,11 @@ __all__ = [
     "SloretaEngine",
     "SloretaError",
     "SourceWindow",
+    "ViewerState",
+    "VisualizationConfig",
+    "VisualizationError",
+    "VisualizationStats",
+    "VisualizationTimings",
     "WindowResult",
     "preprocess_window",
-    
 ]

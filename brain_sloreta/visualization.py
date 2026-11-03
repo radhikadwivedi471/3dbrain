@@ -1,0 +1,832 @@
+"""Phase 9: 3D cortex visualization for real-time sLORETA source estimates.
+
+Architecture (master spec):
+
+    LSL stream
+        ↓
+    RealtimeEngine (Phase 8)
+        ↓
+    WindowResult (source_estimate: 8196 × 1000, + vertices)
+        ↓
+    RealtimeCortexBridge (latest-only hand-off, no VTK work)
+        ↓
+    CortexViewer.update()  ← called from the GUI/rendering thread only
+        ↓
+    mne.viz.Brain (ONE persistent fsaverage 3D cortex)
+
+Design rules
+------------
+* **One persistent viewer**: exactly one :class:`mne.viz.Brain` is created
+  by :class:`CortexViewer` and updated in place. No window is opened per
+  frame and no per-update Brain instance is ever created.
+* **Strict separation**: this module never runs model preparation,
+  forward/inverse building, filtering, LSL acquisition or EEG buffering.
+  It only consumes completed source estimates.
+* **Verified vertex correspondence**: the source-estimate rows are mapped
+  to ``src[0]["vertno"]`` / ``src[1]["vertno"]`` in the order produced by
+  ``apply_inverse``. When the input carries vertices (``WindowResult`` /
+  ``SourceWindow``), they are compared **exactly** with the viewer's
+  source-space vertices; a mismatch raises :class:`VisualizationError`
+  instead of displaying misordered data. Raw arrays cannot carry vertex
+  metadata and are therefore reported as unverified
+  (``VisualizationTimings.vertices_verified == False``).
+* **Thread safety**: MNE Brain/VTK objects are created and updated on the
+  thread that constructs the viewer. :meth:`CortexViewer.update` refuses
+  to run on any other thread. The bridge's :meth:`~RealtimeCortexBridge.
+  on_result` (called by the Phase 8 worker thread) only stores the newest
+  result; :meth:`~RealtimeCortexBridge.pump` is called from the GUI thread
+  to render it.
+* **Latest-result scheduling**: the bridge keeps a single pending slot. If
+  a newer estimate arrives before the GUI thread has rendered the previous
+  one, the older pending estimate is dropped and counted — never queued.
+* **Isolated timing**: visualization timing lives in
+  :class:`VisualizationTimings` / :class:`VisualizationStats` and never
+  touches Phase 8 scientific timing.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import os
+import threading
+import time
+from dataclasses import dataclass
+from enum import Enum
+from pathlib import Path
+from typing import Any, Sequence
+
+import numpy as np
+from mne.source_space import SourceSpaces
+from mne.viz import Brain
+from numpy.typing import NDArray
+
+from brain_sloreta.config import PROJECT_ROOT, ScientificConfig, default_config
+from brain_sloreta.logging_setup import get_logger
+
+logger = get_logger("visualization")
+
+#: Number of candidate sources per hemisphere in the locked oct6 source space.
+HEMI_SOURCES: int = 4098
+
+#: Total candidate cortical sources in the locked bilateral oct6 model.
+TOTAL_SOURCES: int = 8196
+
+#: Supported spatial reductions (2D window → 1D cortex activation).
+SUPPORTED_REDUCTIONS: frozenset[str] = frozenset({"rms", "mean", "peak", "latest"})
+
+#: Supported cortical surface meshes.
+SUPPORTED_SURFACES: frozenset[str] = frozenset({"inflated", "white", "pial"})
+
+#: Supported hemisphere display layouts.
+SUPPORTED_HEMIS: frozenset[str] = frozenset({"both", "lh", "rh", "split"})
+
+
+class VisualizationError(RuntimeError):
+    """Raised when cortical visualization fails or inputs violate contracts."""
+
+
+class ViewerState(str, Enum):
+    """Lifecycle state of :class:`CortexViewer`."""
+
+    DISCONNECTED = "disconnected"
+    READY = "ready"
+    UPDATING = "updating"
+    CLOSED = "closed"
+
+
+@dataclass(frozen=True)
+class VisualizationConfig:
+    """Configuration for 3D cortex visualization.
+
+    Attributes
+    ----------
+    subject
+        FreeSurfer subject name (default ``"fsaverage"``).
+    surf
+        Cortical surface mesh to display (``"inflated"``, ``"white"``,
+        ``"pial"``).
+    hemi
+        Hemispheres to display (``"both"``, ``"lh"``, ``"rh"``, ``"split"``).
+    colormap
+        Matplotlib colormap name (default ``"viridis"``).
+    smoothing_steps
+        Smoothing / interpolation steps from source points to mesh vertices.
+    reduction
+        How a 2D ``(8196, n_times)`` window is collapsed to ``(8196,)``:
+        ``"rms"`` (default), ``"mean"``, ``"peak"`` or ``"latest"``.
+    clim
+        Optional colormap limits, e.g. ``dict(kind="value", lims=[0, 1, 2])``.
+    views
+        Initial camera view(s) (``"lateral"``, ``"medial"``, ``"auto"``, ...).
+    colorbar
+        Whether MNE draws its integrated colorbar.
+    offscreen
+        Render without showing a window (headless tests).
+    subjects_dir
+        Local FreeSurfer subjects directory (contains ``fsaverage/``).
+    """
+
+    subject: str = "fsaverage"
+    surf: str = "inflated"
+    hemi: str = "both"
+    colormap: str = "viridis"
+    smoothing_steps: int = 5
+    reduction: str = "rms"
+    clim: dict[str, Any] | str | None = None
+    views: str | Sequence[str] = "lateral"
+    colorbar: bool = False
+    offscreen: bool = False
+    subjects_dir: Path | str | None = None
+
+    def __post_init__(self) -> None:
+        if self.surf not in SUPPORTED_SURFACES:
+            raise VisualizationError(
+                f"Unsupported surface '{self.surf}'; must be one of "
+                f"{sorted(SUPPORTED_SURFACES)}."
+            )
+        if self.hemi not in SUPPORTED_HEMIS:
+            raise VisualizationError(
+                f"Unsupported hemi '{self.hemi}'; must be one of "
+                f"{sorted(SUPPORTED_HEMIS)}."
+            )
+        if self.reduction not in SUPPORTED_REDUCTIONS:
+            raise VisualizationError(
+                f"Unsupported reduction '{self.reduction}'; must be one of "
+                f"{sorted(SUPPORTED_REDUCTIONS)}."
+            )
+        if self.smoothing_steps < 0:
+            raise VisualizationError(
+                f"smoothing_steps must be non-negative, got {self.smoothing_steps}."
+            )
+
+
+@dataclass(frozen=True)
+class VisualizationTimings:
+    """Timing measurements for one cortex visualization update.
+
+    Attributes
+    ----------
+    received_perf
+        ``perf_counter`` timestamp when :meth:`CortexViewer.update` started.
+    reduction_time_s
+        Time spent reducing 2D window data to 1D vertex activations.
+    update_time_s
+        Time spent applying data to the MNE Brain and refreshing the scene.
+    total_render_s
+        Whole :meth:`CortexViewer.update` call duration.
+    latency_s
+        Queue + render latency, filled in by
+        :meth:`RealtimeCortexBridge.pump` (0.0 when updated directly).
+    vertices_verified
+        True when the estimate's vertices were checked against the viewer's
+        source space (False for raw arrays without vertex metadata).
+    """
+
+    received_perf: float
+    reduction_time_s: float
+    update_time_s: float
+    total_render_s: float
+    latency_s: float = 0.0
+    vertices_verified: bool = False
+
+
+@dataclass
+class VisualizationStats:
+    """Aggregate statistics across multiple visualization updates."""
+
+    n_updates: int = 0
+    n_dropped: int = 0
+    n_errors: int = 0
+    sum_update_s: float = 0.0
+    max_update_s: float = 0.0
+    sum_total_s: float = 0.0
+    max_total_s: float = 0.0
+    sum_latency_s: float = 0.0
+    max_latency_s: float = 0.0
+    last_timings: VisualizationTimings | None = None
+
+    @property
+    def mean_update_s(self) -> float:
+        return self.sum_update_s / self.n_updates if self.n_updates else 0.0
+
+    @property
+    def mean_total_s(self) -> float:
+        return self.sum_total_s / self.n_updates if self.n_updates else 0.0
+
+    @property
+    def mean_latency_s(self) -> float:
+        return self.sum_latency_s / self.n_updates if self.n_updates else 0.0
+
+
+def resolve_local_subjects_dir(configured_dir: Path | str | None = None) -> Path:
+    """Resolve the local fsaverage subjects directory (no downloads).
+
+    Priority: explicit ``configured_dir`` → ``SUBJECTS_DIR`` environment
+    variable (when it contains ``fsaverage/``) → the active project's
+    ``<PROJECT_ROOT>/data/mne/MNE-fsaverage-data``. Raises
+    :class:`VisualizationError` when no local fsaverage is available; Phase 9
+    never fetches datasets from the network.
+    """
+    if configured_dir is not None:
+        p = Path(configured_dir).resolve()
+        if (p / "fsaverage").is_dir():
+            return p
+        raise VisualizationError(
+            f"Configured subjects_dir does not contain 'fsaverage': {p}"
+        )
+
+    candidates: list[Path] = []
+    env_dir = os.environ.get("SUBJECTS_DIR")
+    if env_dir:
+        candidates.append(Path(env_dir))
+    candidates.append(PROJECT_ROOT / "data" / "mne" / "MNE-fsaverage-data")
+
+    for candidate in candidates:
+        p = candidate.resolve()
+        if (p / "fsaverage").is_dir():
+            return p
+    raise VisualizationError(
+        "Local fsaverage data not found (looked in: "
+        f"{', '.join(str(c) for c in candidates)}). Phase 9 does not download "
+        "datasets; provide subjects_dir explicitly or place the MNE "
+        "MNE-fsaverage-data directory under <project>/data/mne/."
+    )
+
+
+def resolve_source_spaces(
+    src: SourceSpaces | None = None,
+    config: ScientificConfig | None = None,
+) -> SourceSpaces:
+    """Resolve and validate the bilateral oct6 cortical source space.
+
+    When ``src`` is provided it is validated and returned unchanged. Only
+    when it is omitted is the prepared anatomy loaded (startup-only, never
+    inside an update).
+    """
+    if src is not None:
+        _validate_source_spaces(src)
+        return src
+
+    config = config or default_config()
+    from brain_sloreta.model import prepare_anatomy
+
+    anatomy = prepare_anatomy(config)
+    _validate_source_spaces(anatomy.src)
+    return anatomy.src
+
+
+def _validate_source_spaces(src: SourceSpaces) -> None:
+    """Validate the locked bilateral oct6 source space (4098 + 4098)."""
+    if len(src) != 2:
+        raise VisualizationError(
+            f"Expected bilateral source space (length 2), got {len(src)}."
+        )
+    for hemi_idx, name in enumerate(("LH", "RH")):
+        hemi_src = src[hemi_idx]
+        if hemi_src.get("type") != "surf":
+            raise VisualizationError(
+                f"{name} source space is not a surface ('surf') source space."
+            )
+        nuse = int(hemi_src["nuse"])
+        if nuse != HEMI_SOURCES:
+            raise VisualizationError(
+                f"Expected {HEMI_SOURCES} {name} sources, got {nuse}."
+            )
+        vertno = np.asarray(hemi_src["vertno"])
+        if vertno.shape != (nuse,) or vertno.ndim != 1:
+            raise VisualizationError(
+                f"{name} 'vertno' shape {vertno.shape} does not match nuse "
+                f"{nuse}."
+            )
+        if not np.issubdtype(vertno.dtype, np.integer):
+            raise VisualizationError(f"{name} 'vertno' must hold integers.")
+    if int(src[0]["nuse"]) + int(src[1]["nuse"]) != TOTAL_SOURCES:
+        raise VisualizationError(
+            f"Expected {TOTAL_SOURCES} total sources, got "
+            f"{int(src[0]['nuse']) + int(src[1]['nuse'])}."
+        )
+
+
+def reduce_source_window(
+    data: NDArray[np.floating],
+    method: str = "rms",
+) -> NDArray[np.floating]:
+    """Reduce a 2D source estimate ``(8196, n_times)`` to ``(8196,)``.
+
+    The reduction is a display transform only; the underlying scientific
+    array is never modified.
+    """
+    arr = np.asarray(data, dtype=float)
+    if arr.ndim == 1:
+        if arr.shape[0] != TOTAL_SOURCES:
+            raise VisualizationError(
+                f"Expected 1D vector of length {TOTAL_SOURCES}, got "
+                f"{arr.shape[0]}."
+            )
+        return arr
+    if arr.ndim != 2:
+        raise VisualizationError(
+            f"Expected 1D or 2D source estimate array, got ndim={arr.ndim} "
+            f"with shape {arr.shape}."
+        )
+    if arr.shape[0] != TOTAL_SOURCES:
+        raise VisualizationError(
+            f"Expected array with {TOTAL_SOURCES} rows, got shape {arr.shape}."
+        )
+    if arr.shape[1] < 1:
+        raise VisualizationError("Source estimate array has 0 time points.")
+
+    if method == "rms":
+        return np.sqrt(np.mean(arr**2, axis=1))
+    if method == "mean":
+        return np.mean(arr, axis=1)
+    if method == "peak":
+        return np.max(arr, axis=1)
+    if method == "latest":
+        return arr[:, -1]
+    raise VisualizationError(f"Unsupported reduction method '{method}'.")
+
+
+class CortexViewer:
+    """Persistent 3D cortex visualizer for sLORETA source activity.
+
+    Parameters
+    ----------
+    config
+        Visualization options.
+    src
+        Prepared bilateral oct6 source space. When omitted, the cached
+        anatomy is loaded once at construction.
+    subjects_dir
+        FreeSurfer subjects directory (defaults to the active project's
+        local fsaverage data).
+    """
+
+    def __init__(
+        self,
+        config: VisualizationConfig | None = None,
+        src: SourceSpaces | None = None,
+        subjects_dir: Path | str | None = None,
+    ) -> None:
+        self._config = config or VisualizationConfig()
+        self._subjects_dir = resolve_local_subjects_dir(
+            subjects_dir or self._config.subjects_dir
+        )
+        self._src = resolve_source_spaces(src)
+
+        self._lh_vertno: NDArray[np.int64] = np.asarray(
+            self._src[0]["vertno"], dtype=np.int64
+        )
+        self._rh_vertno: NDArray[np.int64] = np.asarray(
+            self._src[1]["vertno"], dtype=np.int64
+        )
+        self._n_lh = int(self._lh_vertno.size)
+        self._n_rh = int(self._rh_vertno.size)
+
+        self._stats = VisualizationStats()
+        self._lock = threading.RLock()
+        self._render_lock = threading.Lock()
+        self._state = ViewerState.DISCONNECTED
+        self._brain: Brain | None = None
+        self._render_thread: int | None = None
+
+        self._init_brain()
+
+    # -- construction ------------------------------------------------------
+
+    def _init_brain(self) -> None:
+        if self._config.offscreen:
+            try:
+                import pyvista as pv
+
+                pv.OFF_SCREEN = True
+            except ImportError:  # pragma: no cover - pyvista is a dependency
+                pass
+
+        logger.info(
+            "Initializing CortexViewer: subject=%s surf=%s hemi=%s offscreen=%s",
+            self._config.subject,
+            self._config.surf,
+            self._config.hemi,
+            self._config.offscreen,
+        )
+        try:
+            self._brain = Brain(
+                subject=self._config.subject,
+                hemi=self._config.hemi,
+                surf=self._config.surf,
+                subjects_dir=self._subjects_dir,
+                views=self._config.views,
+                show=not self._config.offscreen,
+            )
+        except Exception as exc:
+            with self._lock:
+                self._state = ViewerState.CLOSED
+            raise VisualizationError(
+                f"Failed to initialize MNE Brain viewer: {exc}"
+            ) from exc
+        self._render_thread = threading.get_ident()
+        with self._lock:
+            self._state = ViewerState.READY
+
+    # -- properties --------------------------------------------------------
+
+    @property
+    def config(self) -> VisualizationConfig:
+        return self._config
+
+    @property
+    def state(self) -> ViewerState:
+        with self._lock:
+            return self._state
+
+    @property
+    def subjects_dir(self) -> Path:
+        return self._subjects_dir
+
+    @property
+    def stats(self) -> VisualizationStats:
+        with self._lock:
+            return self._stats
+
+    @property
+    def brain(self) -> Brain | None:
+        """The single persistent MNE Brain instance (camera/view controls)."""
+        return self._brain
+
+    @property
+    def is_closed(self) -> bool:
+        with self._lock:
+            return self._state == ViewerState.CLOSED or self._brain is None
+
+    @property
+    def source_space(self) -> SourceSpaces:
+        return self._src
+
+    @property
+    def hemisphere_vertices(self) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
+        """The exact ``(lh, rh)`` source-space vertices the viewer displays."""
+        return self._lh_vertno.copy(), self._rh_vertno.copy()
+
+    @property
+    def hemispheres(self) -> tuple[str, ...]:
+        """Hemispheres displayed by the persistent viewer."""
+        if self._config.hemi in ("both", "split"):
+            return ("lh", "rh")
+        return (self._config.hemi,)
+
+    # -- update ------------------------------------------------------------
+
+    def update(self, source_data: Any) -> VisualizationTimings:
+        """Display one source estimate on the persistent 3D cortex.
+
+        Accepts a Phase 8 :class:`~brain_sloreta.realtime.WindowResult`
+        (preferred), a :class:`~brain_sloreta.sloreta.SourceWindow`, or a
+        raw ``(8196,)`` / ``(8196, n_times)`` array. The underlying data is
+        never modified, reordered or reshaped beyond the display split.
+        """
+        t_recv = time.perf_counter()
+
+        if threading.get_ident() != self._render_thread:
+            raise VisualizationError(
+                "CortexViewer.update() must run on the thread that created "
+                "the viewer (the GUI/rendering thread)."
+            )
+
+        with self._lock:
+            if self._state == ViewerState.CLOSED or self._brain is None:
+                raise VisualizationError("Cannot update closed CortexViewer.")
+            if self._state == ViewerState.UPDATING:
+                raise VisualizationError("A visualization update is already in progress.")
+            self._state = ViewerState.UPDATING
+
+        try:
+            arr, vertices = self._extract_input(source_data)
+            verified = self._verify_vertices(vertices)
+
+            if not np.isfinite(arr).all():
+                raise VisualizationError(
+                    "Source estimate contains non-finite values."
+                )
+
+            t_red_start = time.perf_counter()
+            reduced = reduce_source_window(arr, method=self._config.reduction)
+            if reduced.shape != (TOTAL_SOURCES,):
+                raise VisualizationError(
+                    f"Reduced source vector has shape {reduced.shape}; "
+                    f"expected {(TOTAL_SOURCES,)}."
+                )
+            reduction_s = time.perf_counter() - t_red_start
+
+            t_up_start = time.perf_counter()
+            with self._render_lock:
+                self._apply_to_mesh(reduced)
+            update_s = time.perf_counter() - t_up_start
+            total_s = time.perf_counter() - t_recv
+
+            timings = VisualizationTimings(
+                received_perf=t_recv,
+                reduction_time_s=reduction_s,
+                update_time_s=update_s,
+                total_render_s=total_s,
+                latency_s=0.0,
+                vertices_verified=verified,
+            )
+            with self._lock:
+                if self._state != ViewerState.CLOSED:
+                    self._state = ViewerState.READY
+                st = self._stats
+                st.n_updates += 1
+                st.sum_update_s += update_s
+                st.max_update_s = max(st.max_update_s, update_s)
+                st.sum_total_s += total_s
+                st.max_total_s = max(st.max_total_s, total_s)
+                st.last_timings = timings
+            return timings
+        except Exception as exc:
+            with self._lock:
+                if self._state != ViewerState.CLOSED:
+                    self._state = ViewerState.READY
+                self._stats.n_errors += 1
+            if isinstance(exc, VisualizationError):
+                raise
+            raise VisualizationError(f"Failed to update 3D mesh: {exc}") from exc
+
+    def _extract_input(
+        self, source_data: Any
+    ) -> tuple[NDArray[np.floating], Any | None]:
+        """Extract the raw array and optional vertex metadata from an input."""
+        if hasattr(source_data, "source_estimate") and hasattr(
+            source_data, "window_end_time"
+        ):
+            if source_data.source_estimate is None:
+                raise VisualizationError("WindowResult has no source estimate.")
+            arr = np.asarray(source_data.source_estimate, dtype=float)
+            return arr, getattr(source_data, "vertices", None)
+
+        if hasattr(source_data, "data") and hasattr(source_data, "t0"):
+            arr = np.asarray(source_data.data, dtype=float)
+            return arr, getattr(source_data, "vertices", None)
+
+        return np.asarray(source_data, dtype=float), None
+
+    def _verify_vertices(self, vertices: Any | None) -> bool:
+        """Check estimate vertices against the viewer's source space exactly."""
+        if vertices is None:
+            return False
+        try:
+            seq = tuple(vertices)
+        except TypeError as exc:
+            raise VisualizationError(
+                f"Vertex metadata must be a sequence of two arrays, got "
+                f"{type(vertices).__name__}."
+            ) from exc
+        if len(seq) != 2:
+            raise VisualizationError(
+                f"Expected vertices for 2 hemispheres, got {len(seq)}."
+            )
+        for got, expected, name in (
+            (seq[0], self._lh_vertno, "LH"),
+            (seq[1], self._rh_vertno, "RH"),
+        ):
+            arr = np.asarray(got)
+            if arr.ndim != 1 or arr.shape != expected.shape:
+                raise VisualizationError(
+                    f"{name} vertex array shape {arr.shape} does not match "
+                    f"the source space {expected.shape}."
+                )
+            if not np.array_equal(arr.astype(np.int64), expected):
+                raise VisualizationError(
+                    f"{name} source-estimate vertices do not match the "
+                    "configured source space; refusing to display misordered "
+                    "source activity."
+                )
+        return True
+
+    def _apply_to_mesh(self, reduced: NDArray[np.floating]) -> None:
+        """Apply 1D activation to the persistent Brain (both hemispheres)."""
+        brain = self._brain
+        assert brain is not None
+        lh_data = reduced[: self._n_lh]
+        rh_data = reduced[self._n_lh :]
+        if lh_data.size != self._lh_vertno.size or rh_data.size != self._n_rh:
+            raise VisualizationError(
+                "Hemisphere splits do not match the source-space vertex counts."
+            )
+        if not (np.isfinite(lh_data).all() and np.isfinite(rh_data).all()):
+            raise VisualizationError("Reduced source activity is non-finite.")
+
+        fmin = fmid = fmax = None
+        clim = self._config.clim
+        if isinstance(clim, dict):
+            lims = clim.get("lims")
+            if lims and len(lims) == 3 and clim.get("kind") == "value":
+                fmin, fmid, fmax = (float(lims[0]), float(lims[1]), float(lims[2]))
+
+        data_min = float(min(lh_data.min(), rh_data.min()))
+        data_max = float(max(lh_data.max(), rh_data.max()))
+        if fmin is None and abs(data_max - data_min) < 1e-12:
+            span = max(1.0, abs(data_min) * 0.5)
+            fmin, fmid, fmax = data_min - span, data_min, data_min + span
+
+        brain.remove_data()
+        for hemi, values, vertno in (
+            ("lh", lh_data, self._lh_vertno),
+            ("rh", rh_data, self._rh_vertno),
+        ):
+            if hemi not in self.hemispheres:
+                continue
+            brain.add_data(
+                values,
+                hemi=hemi,
+                vertices=vertno,
+                smoothing_steps=self._config.smoothing_steps,
+                colorbar=self._config.colorbar,
+                colormap=self._config.colormap,
+                fmin=fmin,
+                fmid=fmid,
+                fmax=fmax,
+            )
+        self._refresh_render()
+
+    def _refresh_render(self) -> None:
+        if self._config.offscreen:
+            return
+        plotter = getattr(self._brain, "plotter", None)
+        if plotter is None:
+            return
+        try:
+            plotter.render()
+        except Exception as exc:  # pragma: no cover - windowing dependent
+            logger.debug("plotter.render() failed: %s", exc)
+        app = getattr(plotter, "app", None)
+        if app is not None:
+            try:
+                app.processEvents()
+            except Exception as exc:  # pragma: no cover - windowing dependent
+                logger.debug("processEvents() failed: %s", exc)
+
+    def note_dropped(self, count: int = 1) -> None:
+        """Record that superseded pending estimates were dropped."""
+        with self._lock:
+            self._stats.n_dropped += int(count)
+
+    def note_latency(self, latency_s: float) -> None:
+        """Record the queue + render latency of one pumped estimate."""
+        with self._lock:
+            self._stats.sum_latency_s += float(latency_s)
+            self._stats.max_latency_s = max(
+                self._stats.max_latency_s, float(latency_s)
+            )
+
+    # -- lifecycle ---------------------------------------------------------
+
+    def close(self) -> None:
+        """Close the 3D viewer and release VTK resources (idempotent)."""
+        with self._lock:
+            if self._state == ViewerState.CLOSED:
+                return
+            self._state = ViewerState.CLOSED
+            brain = self._brain
+            self._brain = None
+        if brain is not None:
+            with self._render_lock:
+                try:
+                    brain.close()
+                except Exception as exc:  # pragma: no cover - windowing dependent
+                    logger.warning("Error during Brain.close(): %s", exc)
+        logger.info("CortexViewer closed.")
+
+    def __enter__(self) -> "CortexViewer":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+
+class RealtimeCortexBridge:
+    """Latest-result hand-off from the Phase 8 engine thread to the GUI thread.
+
+    ``on_result`` is called by the :class:`~brain_sloreta.realtime.
+    RealtimeEngine` worker (via ``on_result=``) and never touches VTK. It
+    stores at most one pending estimate: a newer estimate replaces an older
+    pending one (counted as dropped). ``pump`` — called from the GUI/rendering
+    thread — renders the newest pending estimate.
+
+    Parameters
+    ----------
+    viewer
+        Persistent :class:`CortexViewer` (created on the GUI thread).
+    """
+
+    def __init__(self, viewer: CortexViewer) -> None:
+        self._viewer = viewer
+        self._lock = threading.Lock()
+        self._pending: Any | None = None
+        self._pending_perf: float | None = None
+        self._dropped = 0
+        self._n_pumped = 0
+        self._n_errors = 0
+        self._last_timings: VisualizationTimings | None = None
+        self._last_result: Any | None = None
+
+    @property
+    def viewer(self) -> CortexViewer:
+        return self._viewer
+
+    @property
+    def dropped_count(self) -> int:
+        with self._lock:
+            return self._dropped
+
+    @property
+    def pending_count(self) -> int:
+        with self._lock:
+            return 0 if self._pending is None else 1
+
+    @property
+    def n_pumped(self) -> int:
+        with self._lock:
+            return self._n_pumped
+
+    @property
+    def n_errors(self) -> int:
+        with self._lock:
+            return self._n_errors
+
+    @property
+    def last_timings(self) -> VisualizationTimings | None:
+        with self._lock:
+            return self._last_timings
+
+    @property
+    def last_pumped_result(self) -> Any | None:
+        """The estimate rendered by the most recent :meth:`pump`."""
+        with self._lock:
+            return self._last_result
+
+    def on_result(self, result: Any) -> None:
+        """Store the newest estimate (thread-safe; never renders)."""
+        if getattr(result, "status", "ok") != "ok":
+            return
+        if hasattr(result, "source_estimate") and result.source_estimate is None:
+            return
+        now = time.perf_counter()
+        replaced = False
+        with self._lock:
+            if self._pending is not None:
+                self._dropped += 1
+                replaced = True
+            self._pending = result
+            self._pending_perf = now
+        if replaced:
+            self._viewer.note_dropped()
+
+    def pump(self) -> VisualizationTimings | None:
+        """Render the newest pending estimate on the calling (GUI) thread.
+
+        Returns the update timings, or ``None`` when nothing is pending.
+        """
+        with self._lock:
+            if self._pending is None:
+                return None
+            result = self._pending
+            receipt = self._pending_perf
+            self._pending = None
+            self._pending_perf = None
+
+        try:
+            timings = self._viewer.update(result)
+        except Exception as exc:
+            with self._lock:
+                self._n_errors += 1
+            logger.error("Bridge failed to update viewer: %s", exc)
+            raise
+
+        latency = 0.0 if receipt is None else max(
+            0.0, time.perf_counter() - receipt
+        )
+        timings = dataclasses.replace(timings, latency_s=latency)
+        self._viewer.note_latency(latency)
+        with self._lock:
+            self._n_pumped += 1
+            self._last_timings = timings
+            self._last_result = result
+        return timings
+
+    def stop(self) -> None:
+        """Discard any pending estimate (no rendering)."""
+        with self._lock:
+            self._pending = None
+            self._pending_perf = None
+
+    def close(self) -> None:
+        """Discard pending work and close the viewer."""
+        self.stop()
+        self._viewer.close()
+
+    def __enter__(self) -> "RealtimeCortexBridge":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()

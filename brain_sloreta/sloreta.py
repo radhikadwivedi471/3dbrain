@@ -37,11 +37,16 @@ class SourceWindow:
         Window times in seconds relative to window start.
     t0
         Timestamp (seconds) of the first sample of the window.
+    vertices
+        Per-hemisphere source-space vertex numbers actually used by
+        ``apply_inverse`` (``stc.vertices``), in row order. Consumers
+        (e.g. visualization) must use these — never an assumed order.
     """
 
     data: np.ndarray
     times: np.ndarray
     t0: float
+    vertices: tuple[np.ndarray, ...] | None = None
 
 
 class SloretaEngine:
@@ -115,6 +120,9 @@ class SloretaEngine:
             data=np.asarray(stc.data, dtype=float),
             times=np.asarray(stc.times, dtype=float),
             t0=float(t0),
+            vertices=tuple(
+                np.asarray(v, dtype=np.int64) for v in stc.vertices
+            ),
         )
 
     def _apply(self, evoked: Evoked) -> mne.SourceEstimate:

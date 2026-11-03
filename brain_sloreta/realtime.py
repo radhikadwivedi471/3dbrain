@@ -150,6 +150,10 @@ class WindowResult:
     ``start_sample``/``end_sample`` are absolute sample indices in the
     stream received since ``start()`` (``end_sample`` exclusive), so
     successive results advance by exactly ``update_samples``.
+
+    ``vertices`` carries the per-hemisphere source-space vertices that
+    produced the estimate (verbatim from ``apply_inverse``), for exact
+    vertex correspondence in later visualization phases.
     """
 
     sequence: int
@@ -165,6 +169,7 @@ class WindowResult:
     timings: TimingBreakdown
     status: str = "ok"
     error: str | None = None
+    vertices: tuple[NDArray[np.integer], ...] | None = None
 
 
 @dataclass
@@ -852,6 +857,7 @@ class RealtimeEngine:
         estimate: NDArray[np.floating] | None = None
         times: NDArray[np.floating] | None = None
         summary: dict[str, float] | None = None
+        vertices: tuple[NDArray[np.integer], ...] | None = None
         preprocess_s = 0.0
         sloreta_s = 0.0
         try:
@@ -870,6 +876,10 @@ class RealtimeEngine:
             estimate = np.asarray(sw.data, dtype=float)
             times = np.asarray(sw.times, dtype=float)
             summary = summarize_sources(sw)
+            if sw.vertices is not None:
+                vertices = tuple(
+                    np.asarray(v, dtype=np.int64) for v in sw.vertices
+                )
         except SloretaError as exc:
             status = "error"
             error = str(exc)
@@ -929,6 +939,7 @@ class RealtimeEngine:
             timings=timings,
             status=status,
             error=error,
+            vertices=vertices,
         )
 
     def _emit(self, result: WindowResult) -> None:
