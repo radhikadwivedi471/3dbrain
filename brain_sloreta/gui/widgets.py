@@ -21,7 +21,7 @@ from typing import Any, Sequence
 
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPolygonF
+from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
@@ -41,161 +41,212 @@ from brain_sloreta.gui.state import AppState
 from brain_sloreta.gui.workers import StreamEntry
 
 # ---------------------------------------------------------------------------
-# Theme
+# Theme — lab instrument / oscilloscope front panel
 # ---------------------------------------------------------------------------
 
-#: Terminal-style theme: deep navy canvas, dashed cyan card, bracket pills.
+#: Instrument chassis: graphite panels, 1px rules, sharp corners, no pills.
+#: Numeric readouts are monospace; UI chrome is a normal UI font.
 DARK_STYLESHEET = """
 QWidget {
-    color: #e6edf3;
-    font-family: Consolas, "Cascadia Mono", "DejaVu Sans Mono", monospace;
-    font-size: 13px;
+    color: #d7dee7;
+    font-family: "Segoe UI", "Inter", "Noto Sans", sans-serif;
+    font-size: 12px;
 }
-QMainWindow { background-color: #0a0e17; }
-QWidget#central { background-color: #0a0e17; }
+QMainWindow { background-color: #0b0e13; }
+QWidget#central { background-color: #0b0e13; }
+
 QFrame#card {
-    background-color: #0d1524;
-    border: 2px dashed #3dd0f2;
-    border-radius: 16px;
+    background-color: #0f1319;
+    border: 1px solid #232a34;
+    border-radius: 0;
+}
+QFrame#headerStrip {
+    background-color: #161c25;
+    border: none;
+    border-bottom: 2px solid #2b3542;
 }
 QFrame#sourcePanel {
-    background-color: #0e1728;
-    border: 1px solid #1e3350;
-    border-radius: 10px;
+    background-color: #12161d;
+    border: 1px solid #232a34;
+    border-radius: 0;
 }
 QFrame#dashPanel {
-    background-color: #0b1322;
-    border: 2px dashed #2a6f9a;
-    border-radius: 12px;
+    background-color: #0d1117;
+    border: 1px solid #232a34;
+    border-radius: 0;
+}
+QFrame#panelHeader {
+    background-color: #161c25;
+    border: none;
+    border-bottom: 1px solid #232a34;
 }
 QFrame#separator {
     border: none;
-    border-top: 1px dashed #1f3b52;
+    border-top: 1px solid #232a34;
     max-height: 1px;
     background-color: transparent;
 }
+
 QLabel { background-color: transparent; }
 QLabel#title {
-    color: #3dd0f2;
-    font-size: 20px;
+    color: #e8eef5;
+    font-size: 13px;
     font-weight: 700;
 }
-QLabel#dimLabel { color: #8fa0b8; }
-QLabel#hint { color: #8fa0b8; }
-QLabel#value { color: #e6edf3; }
-QLabel#error { color: #f4506e; }
-QLabel#warning { color: #f0b429; }
-QLabel#footer { color: #8fa0b8; font-size: 12px; }
-QLabel#diagnostics { color: #41556b; font-size: 11px; }
-QComboBox {
-    background-color: #0b1322;
-    border: 1px solid #2a6f9a;
-    border-radius: 8px;
-    padding: 6px 12px;
-    min-height: 24px;
-    color: #e6edf3;
+QLabel#panelTitle {
+    color: #8b98a8;
+    font-size: 11px;
+    font-weight: 700;
 }
-QComboBox:hover { border-color: #3dd0f2; }
+QLabel#readout {
+    color: #9fb0c3;
+    font-family: Consolas, "Cascadia Mono", "DejaVu Sans Mono", monospace;
+    font-size: 11px;
+}
+QLabel#dimLabel { color: #7d8a99; font-weight: 600; }
+QLabel#hint { color: #7d8a99; }
+QLabel#value { color: #d7dee7; }
+QLabel#error { color: #ff7b8a; }
+QLabel#warning { color: #e8b45a; }
+QLabel#footer {
+    color: #7d8a99;
+    font-family: Consolas, "Cascadia Mono", "DejaVu Sans Mono", monospace;
+    font-size: 11px;
+}
+QLabel#diagnostics {
+    color: #5d6b7c;
+    font-family: Consolas, "Cascadia Mono", "DejaVu Sans Mono", monospace;
+    font-size: 11px;
+}
+
+QComboBox {
+    background-color: #0d1117;
+    border: 1px solid #2b3542;
+    border-radius: 0;
+    padding: 5px 10px;
+    min-height: 22px;
+    color: #d7dee7;
+}
+QComboBox:hover { border-color: #39c0e8; }
+QComboBox:focus { border-color: #39c0e8; }
 QComboBox:disabled {
-    color: #41556b;
-    border-color: #1e3350;
-    background-color: #0b1322;
+    color: #4d5a6b;
+    border-color: #1c232d;
+    background-color: #0d1117;
 }
 QComboBox::drop-down {
     subcontrol-origin: padding;
     subcontrol-position: right center;
-    width: 26px;
+    width: 24px;
     border: none;
+    border-left: 1px solid #2b3542;
 }
 QComboBox::down-arrow {
     image: url("__ARROW_DOWN__");
-    width: 12px;
-    height: 8px;
+    width: 10px;
+    height: 7px;
 }
 QComboBox QAbstractItemView {
-    background-color: #0b1322;
-    border: 1px solid #2a6f9a;
-    color: #e6edf3;
-    selection-background-color: #12405c;
-    selection-color: #e6edf3;
+    background-color: #0d1117;
+    border: 1px solid #2b3542;
+    color: #d7dee7;
+    selection-background-color: #1d3646;
+    selection-color: #e8eef5;
     outline: 0;
 }
 QComboBox QAbstractItemView::item {
-    padding: 6px 10px;
-    min-height: 20px;
+    padding: 5px 9px;
+    min-height: 18px;
 }
 QComboBox QAbstractItemView::item:disabled {
-    color: #41556b;
+    color: #4d5a6b;
     background-color: transparent;
 }
+
 QPushButton {
-    background-color: transparent;
-    border: none;
-    border-radius: 8px;
-    padding: 7px 16px;
+    background-color: #161c25;
+    border: 1px solid #2b3542;
+    border-radius: 0;
+    padding: 6px 14px;
     font-weight: 600;
-    color: #e6edf3;
+    color: #d7dee7;
 }
-QPushButton:hover { background-color: #16233a; }
-QPushButton:pressed { background-color: #0b1322; }
-QPushButton:disabled { color: #34455a; background-color: transparent; }
+QPushButton:hover { background-color: #1d2530; border-color: #3a4657; }
+QPushButton:pressed { background-color: #0d1117; }
+QPushButton:disabled {
+    color: #4d5a6b;
+    background-color: #10141a;
+    border-color: #1c232d;
+}
 QPushButton#pillCyan {
-    border: 1px solid #3dd0f2;
-    color: #3dd0f2;
-    background-color: #0a1c28;
+    border: 1px solid #2b7f9e;
+    color: #7fd6f0;
+    background-color: #10222c;
 }
-QPushButton#pillCyan:hover { background-color: #10283a; }
+QPushButton#pillCyan:hover { background-color: #153040; border-color: #39c0e8; }
 QPushButton#pillCyan:disabled {
-    border: 1px solid #274055;
-    color: #41556b;
-    background-color: transparent;
+    border-color: #1c232d;
+    color: #4d5a6b;
+    background-color: #10141a;
 }
 QPushButton#pillGreen {
-    border: 2px solid #34d399;
-    color: #34d399;
-    background-color: #0a2018;
-    padding: 8px 26px;
-    border-radius: 10px;
+    border: 1px solid #2ea56a;
+    color: #6fe0ab;
+    background-color: #0f2318;
+    padding: 8px 30px;
+    font-weight: 700;
 }
-QPushButton#pillGreen:hover { background-color: #10301f; }
+QPushButton#pillGreen:hover { background-color: #14301f; border-color: #45c98a; }
 QPushButton#pillGreen:disabled {
-    border: 2px solid #1f3d33;
-    color: #35544a;
-    background-color: transparent;
+    border-color: #1c2a22;
+    color: #3f5c4e;
+    background-color: #10141a;
 }
 QPushButton#pillRed {
-    border: 2px solid #f4506e;
-    color: #f4506e;
-    background-color: #24101a;
-    padding: 8px 26px;
-    border-radius: 10px;
+    border: 1px solid #c23b4e;
+    color: #ff8f9d;
+    background-color: #25121a;
+    padding: 8px 30px;
+    font-weight: 700;
 }
-QPushButton#pillRed:hover { background-color: #33121f; }
+QPushButton#pillRed:hover { background-color: #33161f; border-color: #e05468; }
 QPushButton#pillRed:disabled {
-    border: 2px solid #3f2530;
-    color: #5c3d47;
-    background-color: transparent;
+    border-color: #2a1c21;
+    color: #6b454e;
+    background-color: #10141a;
 }
 QPushButton#ghost {
-    color: #5f7d95;
-    padding: 6px 10px;
-    font-weight: 400;
+    background-color: transparent;
+    border: 1px solid transparent;
+    color: #7d8a99;
+    padding: 5px 9px;
+    font-weight: 500;
 }
-QPushButton#ghost:hover { background-color: #16233a; color: #8fb3cc; }
-QPushButton#ghost:disabled { color: #34455a; background-color: transparent; }
+QPushButton#ghost:hover {
+    background-color: #161c25;
+    border-color: #2b3542;
+    color: #b7c3d1;
+}
+QPushButton#ghost:disabled {
+    color: #4d5a6b;
+    background-color: transparent;
+    border-color: transparent;
+}
+
 QGroupBox {
-    background-color: #0b1322;
-    border: 1px solid #1e3350;
-    border-radius: 8px;
-    margin-top: 14px;
-    padding-top: 8px;
+    background-color: #12161d;
+    border: 1px solid #232a34;
+    border-radius: 0;
+    margin-top: 13px;
+    padding-top: 7px;
     font-weight: 600;
-    color: #8fa0b8;
+    color: #8b98a8;
 }
 QGroupBox::title {
     subcontrol-origin: margin;
-    left: 10px;
+    left: 9px;
     padding: 0 6px;
+    background-color: #161c25;
 }
 """
 
@@ -207,15 +258,15 @@ DARK_STYLESHEET = DARK_STYLESHEET.replace(
 )
 
 _STATE_COLORS: dict[AppState, str] = {
-    AppState.DISCONNECTED: "#8fa0b8",
-    AppState.DISCOVERING: "#f0b429",
-    AppState.CONNECTING: "#f0b429",
-    AppState.ANALYZING_DEVICE: "#f0b429",
-    AppState.PREPARING: "#f0b429",
-    AppState.READY: "#34d399",
-    AppState.RUNNING: "#3dd0f2",
-    AppState.STOPPING: "#f0b429",
-    AppState.ERROR: "#f4506e",
+    AppState.DISCONNECTED: "#7d8a99",
+    AppState.DISCOVERING: "#e8b45a",
+    AppState.CONNECTING: "#e8b45a",
+    AppState.ANALYZING_DEVICE: "#e8b45a",
+    AppState.PREPARING: "#e8b45a",
+    AppState.READY: "#45c98a",
+    AppState.RUNNING: "#39c0e8",
+    AppState.STOPPING: "#e8b45a",
+    AppState.ERROR: "#ff7b8a",
 }
 
 _STATE_LABELS: dict[AppState, str] = {
@@ -249,7 +300,7 @@ class StateIndicator(QWidget):
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
-        prefix = QLabel("Status:")
+        prefix = QLabel("STATE")
         prefix.setObjectName("dimLabel")
         self._dot = QLabel("●")
         self._badge = QLabel("DISCONNECTED")
@@ -275,7 +326,7 @@ class StateIndicator(QWidget):
 
     def set_state(self, state: AppState, detail: str = "") -> None:
         self._badge.setText(state_label(state))
-        color = _STATE_COLORS.get(state, "#8fa0b8")
+        color = _STATE_COLORS.get(state, "#7d8a99")
         self._dot.setStyleSheet(f"color: {color}; font-size: 13px;")
         self._badge.setStyleSheet(
             f"color: {color}; font-weight: 700; background-color: transparent;"
@@ -306,18 +357,18 @@ class StreamListWidget(QFrame):
 
         row = QHBoxLayout()
         row.setSpacing(8)
-        caption = QLabel("EEG Source:")
+        caption = QLabel("EEG SOURCE")
         caption.setObjectName("dimLabel")
         self.combo = QComboBox()
-        self.combo.setPlaceholderText("No streams — press ↻ to discover")
+        self.combo.setPlaceholderText("No streams — press DISCOVER to scan")
         self.combo.setSizePolicy(QSizePolicy.Policy.Expanding,
                                  QSizePolicy.Policy.Fixed)
-        self.refresh_button = QPushButton("↻")
+        self.refresh_button = QPushButton("DISCOVER")
         self.refresh_button.setObjectName("ghost")
         self.refresh_button.setToolTip("Discover LSL streams")
-        self.connect_button = QPushButton("[ CONNECT ]")
+        self.connect_button = QPushButton("CONNECT")
         self.connect_button.setObjectName("pillCyan")
-        self.disconnect_button = QPushButton("[ DISCONNECT ]")
+        self.disconnect_button = QPushButton("DISCONNECT")
         self.disconnect_button.setObjectName("ghost")
         row.addWidget(caption)
         row.addWidget(self.combo, stretch=1)
@@ -326,7 +377,7 @@ class StreamListWidget(QFrame):
         row.addWidget(self.disconnect_button)
         outer.addLayout(row)
 
-        self.status_label = QLabel("Press ↻ to discover LSL streams.")
+        self.status_label = QLabel("Press DISCOVER to scan for LSL streams.")
         self.status_label.setObjectName("hint")
         outer.addWidget(self.status_label)
 
@@ -446,7 +497,7 @@ class DevicePanel(QGroupBox):
     """Connection/device metadata from the existing Device Analyzer path."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__("Device / EEG", parent)
+        super().__init__("DEVICE / EEG", parent)
         grid = QGridLayout(self)
         grid.setVerticalSpacing(3)
         self._labels: dict[str, QLabel] = {}
@@ -592,7 +643,7 @@ class ModelPanel(QGroupBox):
     """Anatomy / source space / forward / inverse / sLORETA status."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__("Model", parent)
+        super().__init__("MODEL STATUS", parent)
         grid = QGridLayout(self)
         grid.setVerticalSpacing(3)
         self._labels: dict[str, QLabel] = {}
@@ -652,41 +703,28 @@ MAX_PLOT_CHANNELS = 8
 #: Visible time window (seconds).
 PLOT_WINDOW_S = 5.0
 
+#: Muted instrument palette: distinguishable on graphite, no candy hues.
 _PLOT_COLORS = (
-    "#7dd3fc",
-    "#f472b6",
-    "#4ade80",
-    "#facc15",
-    "#c084fc",
-    "#fb923c",
-    "#38bdf8",
-    "#a3e635",
+    "#5ec8e8",
+    "#e8875a",
+    "#8fd09a",
+    "#d9c369",
+    "#b39ae0",
+    "#e87fa0",
+    "#6fa3e0",
+    "#a8cf6f",
 )
 
-
-def _draw_pulse_icon(
-    painter: QPainter, cx: float, top: float, width: float, color: str
-) -> float:
-    """Draw a square-wave pulse glyph; returns the icon's bottom y."""
-    height = width * 0.34
-    pen = QPen(QColor(color), 3)
-    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-    painter.setPen(pen)
-    left = cx - width / 2.0
-    y_top = top + height * 0.12
-    y_bot = top + height * 0.88
-    mid = top + height / 2.0
-    pts = (
-        (0.00, mid), (0.10, mid), (0.10, y_top), (0.34, y_top),
-        (0.34, y_bot), (0.58, y_bot), (0.58, y_top), (0.82, y_top),
-        (0.82, mid), (1.00, mid),
-    )
-    path = QPainterPath(QPointF(left + pts[0][0] * width, pts[0][1]))
-    for fx, fy in pts[1:]:
-        path.lineTo(left + fx * width, fy)
-    painter.drawPath(path)
-    return top + height
+#: Graticule / trace ink (single source of truth for the plot restyle).
+_GRID_MAJOR = "#1e2732"
+_GRID_MINOR = "#161c25"
+_GRID_ROW = "#1a212b"
+_BASELINE = "#232c38"
+_GUTTER_BG = "#0a0e13"
+_TEXT_DIM = "#5d6b7c"
+_TEXT_LABEL = "#8b98a8"
+_TEXT_HL = "#d7dee7"
+_PLOT_BG = "#0d1117"
 
 
 class EegPlotWidget(QWidget):
@@ -802,40 +840,67 @@ class EegPlotWidget(QWidget):
 
     # -- painting ----------------------------------------------------------
 
+    def _draw_graticule(
+        self, painter: QPainter, plot: QRectF, window: int
+    ) -> None:
+        """Instrument graticule: 0.5 s minor / 1.0 s major time lines."""
+        duration = max(window / self._sfreq, 1e-6)
+        t = 0.0
+        while t <= duration + 1e-9:
+            x = plot.right() - (t / duration) * plot.width()
+            major = abs(t - round(t)) < 1e-6
+            painter.setPen(QPen(QColor(_GRID_MAJOR if major else _GRID_MINOR), 1))
+            painter.drawLine(QPointF(x, plot.top()), QPointF(x, plot.bottom()))
+            t += 0.5
+        n_ch = len(self._ch_names)
+        if n_ch:
+            row_h = plot.height() / n_ch
+            painter.setPen(QPen(QColor(_GRID_ROW), 1))
+            for c in range(n_ch + 1):
+                y = plot.top() + c * row_h
+                painter.drawLine(
+                    QPointF(plot.left(), y), QPointF(plot.right(), y)
+                )
+
     def _paint_placeholder(self, painter: QPainter, rect: QRectF) -> None:
-        """Idle-state art: pulse icon + panel titles (presentation only)."""
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        cx = rect.center().x()
-        icon_w = min(72.0, max(48.0, rect.width() * 0.14))
-        block_h = icon_w * 0.34 + 10 + 18 + 4 + 14
-        top = rect.center().y() - block_h / 2.0
-        bottom = _draw_pulse_icon(painter, cx, top, icon_w, "#3dd0f2")
-        title_font = QFont("Consolas", 13, QFont.Weight.Bold)
-        sub_font = QFont("Consolas", 10)
-        painter.setFont(title_font)
-        painter.setPen(QColor("#e6edf3"))
-        title_rect = QRectF(rect.left(), bottom + 8, rect.width(), 20)
-        painter.drawText(
-            title_rect, Qt.AlignmentFlag.AlignCenter, "EEG SIGNAL"
+        """Idle state: graticule + NO SIGNAL readout (presentation only)."""
+        left, right, top, bottom = 86, 8, 14, 18
+        plot = QRectF(
+            left, top, rect.width() - left - right, rect.height() - top - bottom
         )
-        painter.setFont(sub_font)
-        painter.setPen(QColor("#8fa0b8"))
-        sub_rect = QRectF(rect.left(), title_rect.bottom() + 2, rect.width(), 16)
-        painter.drawText(
-            sub_rect, Qt.AlignmentFlag.AlignCenter, "LIVE PLOT"
+        painter.fillRect(QRectF(rect.left(), rect.top(), left, rect.height()),
+                         QColor(_GUTTER_BG))
+        if plot.width() <= 4 or plot.height() <= 4:
+            return
+        self._draw_graticule(
+            painter, plot, int(PLOT_WINDOW_S * self._sfreq)
         )
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        painter.setFont(QFont("Consolas", 11, QFont.Weight.Bold))
+        painter.setPen(QColor(_TEXT_HL))
+        painter.drawText(
+            plot, Qt.AlignmentFlag.AlignCenter, "NO SIGNAL"
+        )
+        painter.setFont(QFont("Consolas", 9))
+        painter.setPen(QColor(_TEXT_DIM))
+        sub = QRectF(plot.left(), plot.center().y() + 16, plot.width(), 16)
+        painter.drawText(
+            sub, Qt.AlignmentFlag.AlignCenter, "AWAITING EEG STREAM"
+        )
 
     def paintEvent(self, event: Any) -> None:  # noqa: D102 - Qt callback
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
         rect = self.rect()
-        painter.fillRect(rect, QColor("#0b1322"))
+        painter.fillRect(rect, QColor(_PLOT_BG))
+        left, right, top, bottom = 86, 8, 14, 18
+        painter.fillRect(
+            QRectF(rect.left(), rect.top(), left, rect.height()),
+            QColor(_GUTTER_BG),
+        )
         if self._ring is None or self._ch_names == []:
             self._paint_placeholder(painter, QRectF(rect))
             return
 
-        left, right, top, bottom = 78, 8, 14, 16
         plot = QRectF(
             left, top, rect.width() - left - right, rect.height() - top - bottom
         )
@@ -850,9 +915,12 @@ class EegPlotWidget(QWidget):
             self._paint_placeholder(painter, QRectF(rect))
             return
 
+        self._draw_graticule(painter, plot, window)
+
         label_font = QFont("Consolas", 8)
         time_font = QFont("Consolas", 8)
         start = self._total - window
+        duration = window / self._sfreq
         for c in range(n_ch):
             y0 = plot.top() + c * row_h
             # ring slice for the visible window
@@ -861,8 +929,8 @@ class EegPlotWidget(QWidget):
             peak = float(np.max(np.abs(values))) if window else 0.0
             scale = max(peak, 10.0)  # µV floor
             mid = y0 + row_h / 2.0
-            # baseline
-            painter.setPen(QPen(QColor("#1e2a3d"), 1))
+            # per-channel baseline
+            painter.setPen(QPen(QColor(_BASELINE), 1))
             painter.drawLine(
                 QPointF(plot.left(), mid), QPointF(plot.right(), mid)
             )
@@ -875,33 +943,36 @@ class EegPlotWidget(QWidget):
             )
             painter.setPen(QPen(QColor(_PLOT_COLORS[c % len(_PLOT_COLORS)]), 1))
             painter.drawPolyline(poly)
-            # channel label + scale
-            painter.setPen(QColor("#8fa0b8"))
+            # gutter: channel name + full-scale range
+            painter.setPen(QColor(_TEXT_LABEL))
             painter.setFont(label_font)
             painter.drawText(
-                QRectF(2, y0, left - 6, row_h),
+                QRectF(4, y0, left - 10, row_h),
                 Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
                 f"{self._ch_names[c]}",
             )
-            painter.setPen(QColor("#41556b"))
+            painter.setPen(QColor(_TEXT_DIM))
             painter.drawText(
-                QRectF(2, y0 + row_h / 2, left - 6, row_h / 2),
+                QRectF(4, y0 + row_h / 2, left - 10, row_h / 2),
                 Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
-                f"±{scale:.0f}µV",
+                f"±{scale:.0f} µV",
             )
 
-        painter.setPen(QColor("#41556b"))
+        # time axis: edge labels + one label per interior 1 s gridline
+        painter.setPen(QColor(_TEXT_DIM))
         painter.setFont(time_font)
-        painter.drawText(
-            QRectF(plot.left(), rect.bottom() - bottom + 2, plot.width(), 12),
-            Qt.AlignmentFlag.AlignLeft,
-            f"-{window / self._sfreq:.1f} s",
-        )
-        painter.drawText(
-            QRectF(plot.left(), rect.bottom() - bottom + 2, plot.width(), 12),
-            Qt.AlignmentFlag.AlignRight,
-            "0 s (latest)",
-        )
+        axis = QRectF(plot.left(), rect.bottom() - bottom + 3, plot.width(), 12)
+        painter.drawText(axis, Qt.AlignmentFlag.AlignLeft, f"−{duration:.1f} s")
+        painter.drawText(axis, Qt.AlignmentFlag.AlignRight, "0 s")
+        t = 1.0
+        while t < duration - 0.05:
+            x = plot.right() - (t / duration) * plot.width()
+            painter.drawText(
+                QRectF(x - 20, axis.top(), 40, 12),
+                Qt.AlignmentFlag.AlignCenter,
+                f"−{t:.0f}",
+            )
+            t += 1.0
 
 
 # ---------------------------------------------------------------------------
@@ -942,39 +1013,26 @@ class CortexHost(QWidget):
         return self._brain_id
 
     def paintEvent(self, event: Any) -> None:  # noqa: D102 - Qt callback
-        # idle-state art only when neither the Brain nor a message shows
+        # idle-state text only when neither the Brain nor a message shows
         if self._embedded or self._placeholder.isVisible():
             return
         painter = QPainter(self)
         rect = self.rect()
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        cx = rect.center().x()
-        block_h = 40 + 10 + 18 + 4 + 14
-        top = rect.center().y() - block_h / 2.0
-        icon_font = QFont("Segoe UI Emoji", 30)
-        if not icon_font.exactMatch():
-            icon_font = QFont("Consolas", 26, QFont.Weight.Bold)
-        painter.setFont(icon_font)
-        painter.setPen(QColor("#a78bfa"))
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        painter.fillRect(rect, QColor(_PLOT_BG))
+        painter.setPen(QColor(_TEXT_HL))
+        painter.setFont(QFont("Consolas", 11, QFont.Weight.Bold))
         painter.drawText(
-            QRectF(rect.left(), top, rect.width(), 40),
+            QRectF(rect.left(), rect.center().y() - 24, rect.width(), 20),
             Qt.AlignmentFlag.AlignCenter,
-            "🧠",
+            "NO SOURCE ESTIMATE",
         )
-        title_font = QFont("Consolas", 13, QFont.Weight.Bold)
-        sub_font = QFont("Consolas", 10)
-        painter.setFont(title_font)
-        painter.setPen(QColor("#e6edf3"))
-        title_rect = QRectF(rect.left(), top + 44, rect.width(), 20)
+        painter.setPen(QColor(_TEXT_DIM))
+        painter.setFont(QFont("Consolas", 9))
         painter.drawText(
-            title_rect, Qt.AlignmentFlag.AlignCenter, "3D CORTEX"
-        )
-        painter.setFont(sub_font)
-        painter.setPen(QColor("#8fa0b8"))
-        painter.drawText(
-            QRectF(rect.left(), title_rect.bottom() + 2, rect.width(), 16),
+            QRectF(rect.left(), rect.center().y() + 2, rect.width(), 16),
             Qt.AlignmentFlag.AlignCenter,
-            "sLORETA ACTIVITY",
+            "CONNECT + START TO RENDER",
         )
 
     def embed(self, viewer: Any) -> bool:

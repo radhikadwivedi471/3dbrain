@@ -27,7 +27,6 @@ import time
 from typing import Any, Callable
 
 from PySide6.QtCore import QTimer, Qt, Signal
-from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -185,31 +184,43 @@ class MainWindow(QMainWindow):
         central = QWidget()
         central.setObjectName("central")
         root = QVBoxLayout(central)
-        root.setContentsMargins(16, 14, 16, 14)
+        root.setContentsMargins(10, 8, 10, 8)
         root.setSpacing(0)
 
-        # -- dashed card wrapping the whole application ---------------------
+        # -- instrument chassis --------------------------------------------
         card = QFrame()
         card.setObjectName("card")
         card_layout = QVBoxLayout(card)
-        card_layout.setContentsMargins(26, 18, 26, 16)
-        card_layout.setSpacing(12)
+        card_layout.setContentsMargins(0, 0, 0, 0)
+        card_layout.setSpacing(0)
 
-        title = QLabel("[ REAL-TIME SLORETA ]")
+        # header strip: identity left, locked configuration readout right
+        header = QFrame()
+        header.setObjectName("headerStrip")
+        header_box = QHBoxLayout(header)
+        header_box.setContentsMargins(14, 8, 14, 8)
+        header_box.setSpacing(14)
+        title = QLabel("BRAIN sLORETA")
         title.setObjectName("title")
-        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        title_font = title.font()
-        title_font.setPointSize(15)
-        title_font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 5)
-        title.setFont(title_font)
-        card_layout.addWidget(title)
-        card_layout.addWidget(_separator())
+        header_box.addWidget(title)
+        subtitle = QLabel("REAL-TIME EEG SOURCE LOCALIZATION")
+        subtitle.setObjectName("dimLabel")
+        header_box.addWidget(subtitle, stretch=1)
+        self.header_readout = QLabel(self._config_readout())
+        self.header_readout.setObjectName("readout")
+        self.header_readout.setAlignment(Qt.AlignmentFlag.AlignRight)
+        header_box.addWidget(self.header_readout)
+        card_layout.addWidget(header)
+
+        body = QVBoxLayout()
+        body.setContentsMargins(14, 10, 14, 10)
+        body.setSpacing(8)
 
         # -- source row: label + dropdown + actions --------------------------
         self.stream_list = StreamListWidget()
-        card_layout.addWidget(self.stream_list)
+        body.addWidget(self.stream_list)
 
-        # -- status line: state dot + hint + diagnostics ---------------------
+        # -- status line: state dot + hint ------------------------------------
         status_row = QHBoxLayout()
         status_row.setSpacing(16)
         self.state_indicator = StateIndicator()
@@ -219,49 +230,69 @@ class MainWindow(QMainWindow):
         )
         self.action_hint.setObjectName("hint")
         status_row.addWidget(self.action_hint, stretch=3)
-        self.diagnostics_label = QLabel("diagnostics: idle")
-        self.diagnostics_label.setObjectName("diagnostics")
-        status_row.addWidget(self.diagnostics_label, stretch=0)
-        card_layout.addLayout(status_row)
+        body.addLayout(status_row)
 
-        # -- two dashed panels: EEG signal | 3D cortex ------------------------
+        # -- diagnostics: own right-aligned row so it can never overflow -----
+        diag_row = QHBoxLayout()
+        diag_row.setContentsMargins(0, 0, 2, 0)
+        self.diagnostics_label = QLabel("idle")
+        self.diagnostics_label.setObjectName("diagnostics")
+        self.diagnostics_label.setAlignment(Qt.AlignmentFlag.AlignRight)
+        diag_row.addWidget(self.diagnostics_label, stretch=1)
+        body.addLayout(diag_row)
+
+        # -- two panels, each with an instrument header bar ------------------
         panels = QHBoxLayout()
-        panels.setSpacing(14)
+        panels.setSpacing(10)
+
         self.eeg_panel = QFrame()
         self.eeg_panel.setObjectName("dashPanel")
         eeg_box = QVBoxLayout(self.eeg_panel)
-        eeg_box.setContentsMargins(6, 6, 6, 6)
+        eeg_box.setContentsMargins(0, 0, 0, 0)
+        eeg_box.setSpacing(0)
+        eeg_header, self.eeg_header_readout = _panel_header(
+            "EEG SIGNAL", "AWAITING STREAM"
+        )
+        eeg_box.addWidget(eeg_header)
         self.eeg_plot = EegPlotWidget()
         self.eeg_plot.configure((), 500.0)
-        eeg_box.addWidget(self.eeg_plot)
-        self.eeg_panel.setMinimumHeight(220)
+        eeg_box.addWidget(self.eeg_plot, stretch=1)
+        self.eeg_panel.setMinimumHeight(160)
 
         self.cortex_panel = QFrame()
         self.cortex_panel.setObjectName("dashPanel")
         cortex_box = QVBoxLayout(self.cortex_panel)
-        cortex_box.setContentsMargins(6, 6, 6, 6)
+        cortex_box.setContentsMargins(0, 0, 0, 0)
+        cortex_box.setSpacing(0)
+        cortex_header, self.cortex_header_readout = _panel_header(
+            "SOURCE ESTIMATE · sLORETA", "fsaverage · oct6"
+        )
+        cortex_box.addWidget(cortex_header)
         self.cortex_host = CortexHost()
-        cortex_box.addWidget(self.cortex_host)
-        self.cortex_panel.setMinimumHeight(220)
+        cortex_box.addWidget(self.cortex_host, stretch=1)
+        self.cortex_panel.setMinimumHeight(160)
 
         panels.addWidget(self.eeg_panel, stretch=1)
         panels.addWidget(self.cortex_panel, stretch=1)
-        card_layout.addLayout(panels, stretch=1)
+        body.addLayout(panels, stretch=1)
 
-        # -- centered START / STOP pills --------------------------------------
+        # -- transport controls (rectangular momentary switches) -------------
         actions = QHBoxLayout()
-        actions.setSpacing(14)
+        actions.setSpacing(10)
         actions.addStretch(1)
-        self.start_button = QPushButton("[ START ]")
+        transport = QLabel("TRANSPORT")
+        transport.setObjectName("dimLabel")
+        actions.addWidget(transport)
+        self.start_button = QPushButton("START")
         self.start_button.setObjectName("pillGreen")
-        self.stop_button = QPushButton("[ STOP ]")
+        self.stop_button = QPushButton("STOP")
         self.stop_button.setObjectName("pillRed")
         actions.addWidget(self.start_button)
         actions.addWidget(self.stop_button)
         actions.addStretch(1)
-        card_layout.addLayout(actions)
+        body.addLayout(actions)
 
-        card_layout.addWidget(_separator())
+        body.addWidget(_separator())
 
         # -- footer status strip ----------------------------------------------
         footer = QHBoxLayout()
@@ -274,13 +305,13 @@ class MainWindow(QMainWindow):
         self.footer_rate = QLabel("—")
         self.footer_rate.setObjectName("footer")
         self.footer_rate.setAlignment(Qt.AlignmentFlag.AlignRight)
-        self.details_button = QPushButton("[ DETAILS ]")
+        self.details_button = QPushButton("DETAILS")
         self.details_button.setObjectName("ghost")
         footer.addWidget(self.footer_model, stretch=1)
         footer.addWidget(self.footer_device, stretch=1)
         footer.addWidget(self.footer_rate, stretch=1)
         footer.addWidget(self.details_button)
-        card_layout.addLayout(footer)
+        body.addLayout(footer)
 
         # -- collapsible Device / Model detail drawer (hidden by default) -----
         self.details_frame = QFrame()
@@ -292,8 +323,9 @@ class MainWindow(QMainWindow):
         details_box.addWidget(self.device_panel, stretch=1)
         details_box.addWidget(self.model_panel, stretch=1)
         self.details_frame.hide()
-        card_layout.addWidget(self.details_frame)
+        body.addWidget(self.details_frame)
 
+        card_layout.addLayout(body, stretch=1)
         root.addWidget(card)
         self.setCentralWidget(central)
 
@@ -313,6 +345,14 @@ class MainWindow(QMainWindow):
         self._run_timer.timeout.connect(self._on_run_tick)
         self._diag_tick = 0
         self._update_footer()
+
+    def _config_readout(self) -> str:
+        """Locked scientific configuration as a compact instrument readout."""
+        c = self._config
+        return (
+            f"WINDOW {c.window_seconds:.1f} s · UPDATE {c.update_seconds:.2f} s"
+            f" · {c.sampling_rate:.0f} Hz · {c.source_space} · {c.inverse_method}"
+        )
 
     # ------------------------------------------------------------------
     # State plumbing
@@ -470,7 +510,7 @@ class MainWindow(QMainWindow):
         visible = not self.details_frame.isVisible()
         self.details_frame.setVisible(visible)
         self.details_button.setText(
-            "[ HIDE DETAILS ]" if visible else "[ DETAILS ]"
+            "HIDE DETAILS" if visible else "DETAILS"
         )
 
     # ------------------------------------------------------------------
@@ -601,9 +641,18 @@ class MainWindow(QMainWindow):
         self._connect_result = result
         self._entry = result.entry
         self.device_panel.set_report(result.report, result.entry)
-        self.model_panel.set_status(
-            ModelStatus.from_pipeline(result.anatomy, result.sloreta, self._config)
+        status = ModelStatus.from_pipeline(
+            result.anatomy, result.sloreta, self._config
         )
+        self.model_panel.set_status(status)
+        self.eeg_header_readout.setText(
+            f"{result.report.n_channels} CH · {result.report.sfreq:g} Hz"
+        )
+        if status.n_sources:
+            self.cortex_header_readout.setText(
+                f"{status.anatomy} · {status.source_space} · "
+                f"{status.n_sources} src"
+            )
         self._update_footer()
         self.eeg_plot.configure(
             list(result.probe_eeg.ch_names), float(result.probe_eeg.sfreq)
@@ -614,7 +663,7 @@ class MainWindow(QMainWindow):
             f"({result.report.n_channels} ch @ {result.report.sfreq:g} Hz)",
         )
         self._set_detail("READY — press Start to begin real-time processing.")
-        self.diagnostics_label.setText("diagnostics: ready (not running)")
+        self.diagnostics_label.setText("ready (not running)")
 
     def _on_connect_failed(self, message: str) -> None:
         if self._shutting_down:
@@ -774,6 +823,8 @@ class MainWindow(QMainWindow):
         self._connect_worker = None
         self._eeg_slot.clear()
         self._entry = None
+        self.eeg_header_readout.setText("AWAITING STREAM")
+        self.cortex_header_readout.setText("fsaverage · oct6")
         self._update_footer()
 
     # ------------------------------------------------------------------
@@ -833,7 +884,7 @@ class MainWindow(QMainWindow):
             )
         parts.append(f"eeg_chunks={self._eeg_slot.n_offered}")
         self.diagnostics_label.setText(
-            "diagnostics: " + (" ".join(parts) if parts else "idle")
+            " · ".join(parts) if parts else "idle"
         )
 
     # ------------------------------------------------------------------
@@ -916,8 +967,30 @@ class MainWindow(QMainWindow):
 
 
 def _separator() -> QFrame:
-    """Dashed horizontal rule matching the card style."""
+    """1 px horizontal rule matching the chassis style."""
     line = QFrame()
     line.setObjectName("separator")
     line.setFixedHeight(1)
     return line
+
+
+def _panel_header(title: str, readout: str) -> tuple[QFrame, QLabel]:
+    """Panel header bar: left title, right monospace readout label.
+
+    Returns ``(frame, readout_label)`` so the caller can update the
+    right-hand status text later.
+    """
+    frame = QFrame()
+    frame.setObjectName("panelHeader")
+    box = QHBoxLayout(frame)
+    box.setContentsMargins(10, 5, 10, 5)
+    box.setSpacing(10)
+    label = QLabel(title)
+    label.setObjectName("panelTitle")
+    value = QLabel(readout)
+    value.setObjectName("readout")
+    value.setAlignment(Qt.AlignmentFlag.AlignRight)
+    box.addWidget(label, stretch=1)
+    box.addWidget(value)
+    frame.setFixedHeight(26)
+    return frame, value
