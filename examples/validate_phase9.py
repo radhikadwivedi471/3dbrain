@@ -65,10 +65,10 @@ from brain_sloreta.visualization import (
     resolve_local_subjects_dir,
 )
 
-LOG_PATH = PROJECT_ROOT / "validation" / "phase9_validation_log.txt"
+LOG_PATH = PROJECT_ROOT / "validation" / "phase9_5_validation_log.txt"
 WINDOW_N = 1000  # 2.0 s @ 500 Hz (locked)
 UPDATE_N = 125   # 0.25 s @ 500 Hz (locked)
-N_WINDOWS = 5
+N_WINDOWS = 12   # >= 10 real-data visual updates (Phase 9.5)
 RECORDING_NAME = "eyeblinknishant"
 
 _lines: list[str] = []
@@ -88,7 +88,7 @@ def main() -> int:
     outlet: ReplayOutlet | None = None
     receiver: LSLReceiver | None = None
 
-    log("Phase 9 real-data 3D cortex visualization validation")
+    log("Phase 9.5 real-data 3D cortex visualization validation (optimized)")
     log(f"generated_utc: {started.isoformat()}")
     log(
         f"locked parameters: sfreq=500 Hz, window={WINDOW_N} samples, "
@@ -177,6 +177,9 @@ def main() -> int:
             config=config,
             on_result=bridge.on_result,
         )
+        # Phase 9.5: the GUI consumer drains the engine's duplicate result
+        # queue so completed WindowResult arrays are released (bounded memory).
+        bridge.attach_engine(engine)
         engine.start()
 
         reduced_history: list[np.ndarray] = []
@@ -233,11 +236,11 @@ def main() -> int:
                 f"hemi_layers={n_layers} vertices_verified={timings.vertices_verified}"
             )
             if idx == 1:
-                png = save_screenshot(f"phase9_update_{idx:02d}.png")
+                png = save_screenshot(f"phase9_5_update_{idx:02d}.png")
                 if png is not None:
                     screenshots.append(png)
             if result.sequence == N_WINDOWS - 1:
-                png = save_screenshot("phase9_update_last.png")
+                png = save_screenshot("phase9_5_update_last.png")
                 if png is not None:
                     screenshots.append(png)
 
@@ -263,11 +266,17 @@ def main() -> int:
         engine.stop(timeout=20.0)
         while (timings := bridge.pump()) is not None:
             record(timings)
+        queue_after = engine.pending_results
 
         if engine.error is not None:
             raise RuntimeError(f"realtime engine error: {engine.error!r}")
         log(f"  engine stopped cleanly (updates={engine.stats.n_updates}, "
             f"errors={engine.stats.n_errors})")
+        log(
+            f"  consumer: drained={bridge.drained_count} queued_after={queue_after} "
+            f"pending<={bridge.pending_count} in_place={viewer.in_place_updates} "
+            f"full_redraws={viewer.full_updates}"
+        )
 
         # -- verifications (before closing the viewer) -------------------------
         checks: dict[str, bool] = {}
@@ -297,6 +306,9 @@ def main() -> int:
             checks["rh_activity_changes"] = False
         checks["vertices_verified"] = bool(verified_flags) and all(verified_flags)
         checks["screenshots_saved"] = bool(screenshots)
+        checks["engine_queue_consumed"] = queue_after <= 1
+        checks["in_place_updates_used"] = viewer.in_place_updates >= 1
+        checks["only_one_full_redraw"] = viewer.full_updates <= 1
 
         # -- clean shutdown ----------------------------------------------------
         engine.close()
@@ -321,6 +333,14 @@ def main() -> int:
         log(f"  max  latency          : {stats.max_latency_s * 1000:.1f} ms")
         log(f"  dropped (superseded)  : {stats.n_dropped}")
         log(f"  errors                : {stats.n_errors}")
+        log(
+            f"  mesh updates          : in_place={viewer.in_place_updates}, "
+            f"full_redraws={viewer.full_updates}"
+        )
+        log(
+            f"  consumer queue        : drained={bridge.drained_count}, "
+            f"queued_after={queue_after}"
+        )
         log(
             f"  Phase 8 scientific timing (unchanged): mean total "
             f"{engine.stats.mean_total_scientific_s * 1000:.1f} ms"

@@ -3,8 +3,14 @@
 from __future__ import annotations
 
 import dataclasses
+import os
 import sys
 from pathlib import Path
+
+# Phase 10: one Qt binding for the whole test process. Must be set before
+# the first qtpy/pyvistaqt import so the GUI (PySide6) and the MNE Brain
+# window (pyvistaqt via qtpy) share PySide6 instead of the qtpy default.
+os.environ.setdefault("QT_API", "pyside6")
 
 import mne
 import numpy as np

@@ -2,12 +2,20 @@
 
 ## Current phase
 
-**Phase 9 — COMPLETE.** (Verified 2026-11-03.)
-Per the master spec stop condition, work pauses here — no Phase 10
-(no full GUI shell, no EXE packaging, no live hardware acquisition).
+**Phase 10 — COMPLETE.** (Verified 2026-11-04. Phase 9.5 verified
+2026-11-04, Phase 9 verified 2026-11-03.)
+Phase 10 delivered the PySide6 desktop GUI shell around the existing
+system (orchestration only — no scientific code in the GUI). Per the
+master spec stop condition, work pauses here — no Phase 11 (no EXE
+packaging, no live hardware acquisition).
 
-`python -m pytest` — **338 passed, 0 failed, 0 errors** (full suite,
-MNE 1.11.0, pylsl 1.18.1, Python 3.11.9).
+`python -m pytest` — **395 passed, 0 failed, 0 errors, 0 skipped** (full
+suite, MNE 1.11.0, pylsl 1.18.1, PySide6 6.12.0, Python 3.11.9).
+Baselines: 349 passed before Phase 10; 338 before Phase 9.5.
+Real-data GUI validation: `examples/validate_phase10.py` — all 33
+checks passed (2026-11-04, log
+`validation/phase10_validation_log.txt`, screenshot
+`validation/phase10_gui_run1.png`).
 
 ## Completed work
 
@@ -299,8 +307,111 @@ MNE 1.11.0, pylsl 1.18.1, Python 3.11.9).
     driver calls `stop()` (Phase 8 behavior); the driver therefore
     exits its pump loop as soon as all expected windows were produced
     and the pending slot is empty — no idle waiting.
+* Phase 9.5 — Performance optimization (two areas only;
+  `visualization.py`, `examples/validate_phase9.py`,
+  `tests/test_phase9_5_performance.py`, `examples/profile_phase9.py`)
+  * Bounded result consumption: `RealtimeCortexBridge` now holds an
+    `engine` reference (`attach_engine()`) and drains the Phase 8
+    result queue on every `pump()`/`stop()` (`drain_results()`), so the
+    up-to-256-slot engine queue (each entry ~65.6 MB at 8196×1000
+    float64) never retains delivered results (`drained_count`,
+    post-run `queued_after = 0`). Engine semantics unchanged: the
+    queue+callback dual emission in `realtime.py` was explicitly
+    reverted to preserve Phase 8 behavior; only the consumer drains.
+  * In-place MNE mesh update: after the first full `add_data` redraw
+    (kept as-is), subsequent frames update via MNE 1.11's own
+    data-change mechanism — per-hemisphere `_data[:]` assignment +
+    `_update_colormap_range()` + `_update_current_time_idx(0)`, with
+    limits replicated in add_data order (later hemisphere wins).
+    Guarded by structural checks (overlay/actor/vertex identity via
+    `np.array_equal`); any failure falls back to the legacy full
+    redraw. Bitwise-identical displayed scalars/limits/colormap vs the
+    legacy path (verified pre-implementation on MNE 1.11.0).
+  * Measured (same harness/recording, 36 produced): total visual
+    update 1390.8 → **662.1 ms mean** (median 1487 → 596); latency
+    1708 → **796 ms**; mesh/data apply 1283 → **474 ms mean** (in-place
+    steady-state frames 145–501 ms, once-per-viewer full redraw
+    1.18–2.26 s); rendered 18 → **34 of 36**, superseded 18 → 2; max
+    engine queue 12 → 3, drained 36/36; memory probe per-update traced
+    growth +308 MiB → **−5.7 MiB (flat)**. `apply_inverse` NOT
+    optimized as required (575 → 649 ms; run variance, reported
+    honestly).
+  * Validation (`examples/validate_phase9.py`, log
+    `validation/phase9_5_validation_log.txt`, **all checks passed**):
+    12 real windows from `eyeblinknishant`, 10 visual updates (2
+    superseded), 9 in-place + 1 full redraw, engine drained=12 /
+    queued_after=0, both hemispheres changed, vertices verified, one
+    persistent Brain, screenshots, clean shutdown. Source-estimate
+    SHA-256 bitwise identical to pre-change checksums (windows 0–2 +
+    vertices).
+  * Tests: `test_phase9_5_performance.py` (**11**) — drain-on-pump
+    releases queued results (weakref), bounded production over 100
+    cycles, latest-only with engine attached, `stop()` releases all,
+    detached consumer never drains; first-frame-full then in-place
+    (monkeypatched `remove_data`/`add_data` assert no legacy cycle),
+    values/vertices/layers preserved, legacy-vs-in-place bitwise
+    equality, off-thread rejection, clean close.
+* Phase 10 — PySide6 desktop GUI shell (orchestration/presentation
+  only: `brain_sloreta/gui/*`, `main.py`, `tests/conftest.py`,
+  `tests/test_gui_state.py`, `tests/test_gui_window.py`,
+  `examples/validate_phase10.py`)
+  * Single Qt binding: `QT_API=pyside6` is set before the first
+    qtpy/MNE import (process-wide in `tests/conftest.py`, enforced
+    again in `brain_sloreta/gui/__init__.py` and the app/validation
+    entry points) so the GUI and the pyvistaqt Brain share PySide6 —
+    the whole 349-test suite passes under the switch.
+  * Explicit state machine (`gui/state.py`, pure, no Qt): nine states
+    (`DISCONNECTED, DISCOVERING, CONNECTING, ANALYZING_DEVICE,
+    PREPARING, READY, RUNNING, STOPPING, ERROR`) with a single
+    `TRANSITIONS` table; START only from READY, no duplicate START,
+    DISCONNECT only from READY/ERROR (never while workers are active
+    or RUNNING), `ERROR → DISCONNECTED` is the only error exit;
+    observer + history for diagnostics.
+  * Background workers (`gui/workers.py`): `DiscoveryWorker`
+    (`pylsl.resolve_streams`, bounded 1.5 s) and `ConnectWorker`
+    (resolve → `LSLReceiver.connect` → probe → `to_common_eeg` →
+    `analyze_eeg` → `prepare_anatomy` → `prepare_recorded_pipeline`,
+    staged via real `AppState` signals, receiver closed on failure);
+    presentation-only `LatestEegSlot` (latest-only, thread-safe) +
+    `TappedSampleSource` forwards the *same* validated `CommonEEG`
+    objects to the plot without touching the scientific path.
+  * Widgets (`gui/widgets.py`): professional dark theme, state badge,
+    LSL stream list (Refresh/Connect/Disconnect, non-EEG rows
+    unselectable), Device Analyzer panel, model-status panel (READY
+    only when objects actually exist — never hard-coded), a bounded
+    QPainter live-EEG plot (≤8 evenly spaced channels, 5 s window, no
+    new dependency), and `CortexHost` (isolated embed of the Phase 9.5
+    Brain window; falls back to a separate window with a visible
+    message rather than moving visualization logic).
+  * `MainWindow` (`gui/main_window.py`): thin orchestrator with
+    injection seams (`viewer`, `viz_config`, `engine_factory`,
+    `connect_factory`); one persistent viewer created on first connect
+    and reused across Stop/Disconnect/reconnect (exactly one Brain);
+    single 30 ms run tick pumps the Phase 9.5 bridge (`bridge.pump()`
+    on the GUI thread, preserving the GUI-thread enforcement) + the
+    EEG slot; visible `ERROR` state never swallows failures; ordered
+    idempotent shutdown (engine → bridge → inlet → visualization →
+    worker joins).
+  * Entry point: `python -m main` → `run_app()` (`gui/app.py`).
+  * Validation (`examples/validate_phase10.py`, log
+    `validation/phase10_validation_log.txt`, **all 33 checks passed**):
+    real `eyeblinknishant` replay (`D:\3dbrain\eeg data`, read-only,
+    32 ch @ 500 Hz) through the production GUI — discovery, connect,
+    metadata (32 ch/500 Hz/Fp1), model READY (fsaverage/oct6/8196),
+    embedded cortex, START → 5 real estimates + 3 cortex renders + 2
+    hemi layers + live EEG plot, in-place updates, STOP, restart (2
+    more estimates), disconnect with viewer persistence, ordered
+    shutdown (workers finished, inlet released, no `sloreta-realtime`
+    thread, stream removed), GUI screenshot.
+  * Tests: `test_gui_state.py` (**28**, pure transition-table coverage)
+    + `test_gui_window.py` (**18** — fake-worker unit tests for
+    discovery/connect/start-stop/error/reset/shutdown/persistent-viewer
+    reuse, widget-level EEG plot/slot tests, and one real-data
+    integration test replaying `eyeblinknishant` through the
+    production connect/engine/viewer path asserting real estimates,
+    cortex renders, in-place updates and GUI-thread-only rendering).
 
-## Test inventory (full suite = 338)
+## Test inventory (full suite = 395)
 
 | Module | Tests | Covers |
 |---|---|---|
@@ -315,6 +426,9 @@ MNE 1.11.0, pylsl 1.18.1, Python 3.11.9).
 | `test_lsl_replay.py` | 60 | Phase 7: LSL metadata/discovery/round-trip/cadence/sLORETA-similarity/lifecycle/receiver validation |
 | `test_realtime.py` | 27 | Phase 8: rolling buffer, +125 schedule, catch-up, preprocessing context, engine loop, state machine, timing/stats, LSL integration |
 | `test_visualization.py` | 45 | Phase 9: exact vertex mapping, both hemispheres, dims/non-finite, lifecycle/state recovery, single Brain, latest-only bridge, GUI-thread rendering, timing isolation, science/acquisition isolation |
+| `test_phase9_5_performance.py` | 11 | Phase 9.5: engine-queue draining/memory release, bounded latest-only consumer, in-place update path (no legacy redraw cycle), bitwise legacy-vs-in-place equality, thread enforcement, clean close |
+| `test_gui_state.py` | 28 | Phase 10: transition table coverage — legal walks, illegal START/duplicate START/busy DISCONNECT, STOP cycles, ERROR from every state, observer/history/predicates |
+| `test_gui_window.py` | 18 | Phase 10: MainWindow with fake workers/engine (discovery/connect/ERROR/start-stop/shutdown/persistent viewer), EEG plot/slot widgets, real-data replay integration (production path) |
 | `test_model_anatomy.py` | 9 | fsaverage, BEM, oct6 source space |
 | `test_logging.py` | 3 | logging setup |
 
@@ -412,26 +526,34 @@ MNE 1.11.0, pylsl 1.18.1, Python 3.11.9).
   float64, but scientifically negligible (sLORETA cosine ≥0.9999999989).
 * The connect handshake assumes liblsl's drop-before-socket-ready
   behavior; it is a transport-level workaround, not part of the science.
-* **Visualization display rate (honest measurement)**: onscreen full-mesh
-  rendering costs ~0.7–1.8 s per frame on the validation machine, slower
-  than both the 0.25 s nominal and the ~0.7 s measured scientific
-  cadence. The latest-only design guarantees the newest estimate is
-  shown and never accumulates a backlog, but intermediate frames are
-  deliberately superseded (validation: 3 rendered, 2 dropped out of 5).
-  Rendering optimization, reduced mesh density or GPU acceleration is
-  deferred; it is not a correctness defect.
+* **Visualization display rate (honest measurement)**: after the
+  Phase 9.5 in-place mesh update, a full frame costs ~0.6 s mean
+  (was ~0.7–1.8 s per legacy remove+add frame) — still slower than
+  the 0.25 s nominal budget, so superseded frames still occur (Phase
+  9.5 profiling: 2 of 36). The latest-only design guarantees the
+  newest estimate is shown and never accumulates a backlog; further
+  gains are bounded by MNE LUT recoloring of all 163842 mesh vertices
+  per frame. GPU acceleration / reduced mesh density remain deferred;
+  not a correctness defect.
 * `brain.screenshot()`/`save_image()` fail in offscreen mode
   (`RenderWindowUnavailable`); automated screenshot validation requires
   an onscreen window. Offscreen rendering itself is supported and used
   by the test suite.
-* Camera/view manipulation, interactive colormap controls and the full
-  desktop shell are out of scope for Phase 9 (Phase 10).
+* Camera/view manipulation and interactive colormap controls remain out
+  of scope (desktop shell delivered in Phase 10; camera controls were
+  not requested).
+* Phase 10 GUI: one Qt binding only (PySide6 pinned via `QT_API`);
+  `pyqtgraph`/`PyQt5` may be present in the environment but are never
+  imported by the app. The EEG plot is a lightweight QPainter view
+  (≤8 displayed channels) — presentation only. No EXE packaging, no
+  auto-updater, no plugin system and no live-hardware acquisition
+  (Phase 11, explicitly not requested).
 
 ## Next step
 
-Per the master spec stop condition: **STOP after Phase 9.** Phase 10
-(full GUI shell, EXE packaging, live hardware acquisition) must be
-explicitly requested before any further work.
+Per the master spec stop condition: **STOP after Phase 10.** Phase 11
+(EXE packaging, live hardware acquisition, installer/distribution) must
+be explicitly requested before any further work.
 
 ## Important scientific decisions
 
@@ -470,3 +592,24 @@ explicitly requested before any further work.
   `READY`; visualization timing is measured separately from (and never
   perturbs) Phase 8 scientific timing; display drops superseded frames
   rather than building a backlog.
+* Phase 9.5: optimization is performance-only and confined to the
+  visualization layer — the sLORETA result is produced once and
+  displayed bitwise-identically whether via legacy full redraw or the
+  guarded in-place path; queue memory is bounded by the consumer
+  draining, never by altering the engine's queue/callback semantics;
+  `apply_inverse` and the scientific pipeline are deliberately left
+  untouched and any regression in them must be reported, not
+  hidden.
+* Phase 10: the GUI is orchestration/presentation only — it contains no
+  sLORETA math, no forward/inverse/BEM/source-space logic, no
+  preprocessing and no device-analysis implementation; it calls the
+  existing APIs (connect → `analyze_eeg` → `prepare_anatomy` →
+  `prepare_recorded_pipeline` → `RealtimeEngine` → `CortexViewer`).
+  State legality lives in one `TRANSITIONS` table, never in scattered
+  booleans; workers never touch MNE/VTK (signals are queued to the GUI
+  thread); the presentation EEG tap shares the engine's validated
+  `CommonEEG` objects read-only (scientific path byte-for-byte
+  unchanged); exactly one persistent Brain exists for the application
+  lifetime; every failure becomes a visible ERROR state (never a
+  swallowed exception); `QT_API=pyside6` is fixed before the first
+  qtpy import so two Qt bindings can never coexist in one process.

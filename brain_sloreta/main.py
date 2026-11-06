@@ -13,7 +13,7 @@ from brain_sloreta.logging_setup import get_logger, setup_logging
 
 
 def main() -> int:
-    """Initialize logging and report the active scientific configuration."""
+    """Initialize logging, report the configuration, run the GUI (Phase 10)."""
     setup_logging()
     log = get_logger("main")
     config = default_config()
@@ -27,8 +27,10 @@ def main() -> int:
         config.update_seconds,
         config.sampling_rate,
     )
-    log.info("GUI startup is implemented in Phase 10.")
-    return 0
+    from brain_sloreta.gui.app import run_app
+
+    log.info("Starting the Phase 10 PySide6 desktop GUI.")
+    return run_app()
 
 
 if __name__ == "__main__":

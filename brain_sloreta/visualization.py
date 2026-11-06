@@ -60,6 +60,11 @@ from mne.source_space import SourceSpaces
 from mne.viz import Brain
 from numpy.typing import NDArray
 
+try:  # MNE 1.11 helper used internally by Brain.add_data; guarded + fallback.
+    from mne.viz._brain._brain import _update_limits as _mne_update_limits
+except Exception:  # pragma: no cover - keeps the viewer working on other MNE
+    _mne_update_limits = None
+
 from brain_sloreta.config import PROJECT_ROOT, ScientificConfig, default_config
 from brain_sloreta.logging_setup import get_logger
 
@@ -389,6 +394,9 @@ class CortexViewer:
         self._state = ViewerState.DISCONNECTED
         self._brain: Brain | None = None
         self._render_thread: int | None = None
+        self._in_place_ready = False
+        self._n_full_updates = 0
+        self._n_in_place_updates = 0
 
         self._init_brain()
 
@@ -467,6 +475,21 @@ class CortexViewer:
     def hemisphere_vertices(self) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
         """The exact ``(lh, rh)`` source-space vertices the viewer displays."""
         return self._lh_vertno.copy(), self._rh_vertno.copy()
+
+    @property
+    def using_in_place(self) -> bool:
+        """True when the persistent mesh can be updated without a redraw."""
+        return self._in_place_ready
+
+    @property
+    def in_place_updates(self) -> int:
+        """Number of updates applied to the existing mesh data layers."""
+        return self._n_in_place_updates
+
+    @property
+    def full_updates(self) -> int:
+        """Number of full ``remove_data`` + ``add_data`` redraws performed."""
+        return self._n_full_updates
 
     @property
     def hemispheres(self) -> tuple[str, ...]:
@@ -629,13 +652,52 @@ class CortexViewer:
             span = max(1.0, abs(data_min) * 0.5)
             fmin, fmid, fmax = data_min - span, data_min, data_min + span
 
-        brain.remove_data()
+        if self._can_update_in_place():
+            try:
+                self._update_in_place(lh_data, rh_data, fmin, fmid, fmax)
+            except Exception as exc:  # noqa: BLE001 - fall back to a full redraw
+                logger.warning(
+                    "In-place mesh update failed (%s); falling back to a "
+                    "full redraw.",
+                    exc,
+                )
+                self._apply_full(lh_data, rh_data, fmin, fmid, fmax)
+                self._n_full_updates += 1
+            else:
+                self._n_in_place_updates += 1
+        else:
+            self._apply_full(lh_data, rh_data, fmin, fmid, fmax)
+            self._n_full_updates += 1
+        self._refresh_render()
+
+    def _display_data(
+        self,
+        lh_data: NDArray[np.floating],
+        rh_data: NDArray[np.floating],
+    ) -> list[tuple[str, NDArray[np.floating], NDArray[np.int64]]]:
+        """Per-hemisphere ``(name, values, vertices)`` in display order."""
+        out: list[tuple[str, NDArray[np.floating], NDArray[np.int64]]] = []
         for hemi, values, vertno in (
             ("lh", lh_data, self._lh_vertno),
             ("rh", rh_data, self._rh_vertno),
         ):
-            if hemi not in self.hemispheres:
-                continue
+            if hemi in self.hemispheres:
+                out.append((hemi, values, vertno))
+        return out
+
+    def _apply_full(
+        self,
+        lh_data: NDArray[np.floating],
+        rh_data: NDArray[np.floating],
+        fmin: float | None,
+        fmid: float | None,
+        fmax: float | None,
+    ) -> None:
+        """Legacy path: rebuild the data layers with ``remove_data``/``add_data``."""
+        brain = self._brain
+        assert brain is not None
+        brain.remove_data()
+        for hemi, values, vertno in self._display_data(lh_data, rh_data):
             brain.add_data(
                 values,
                 hemi=hemi,
@@ -647,7 +709,105 @@ class CortexViewer:
                 fmid=fmid,
                 fmax=fmax,
             )
-        self._refresh_render()
+        self._in_place_ready = self._has_updateable_layers()
+
+    def _has_updateable_layers(self) -> bool:
+        """Whether the current Brain exposes the verified in-place data layers.
+
+        This inspects MNE's private ``_data``/``_layered_meshes`` structures.
+        It is deliberately defensive: any mismatch (other MNE version, missing
+        overlay, unexpected actor) makes the viewer stay on the legacy full
+        redraw path instead of guessing.
+        """
+        if _mne_update_limits is None:
+            return False
+        brain = self._brain
+        if brain is None:
+            return False
+        if not callable(getattr(brain, "_update_current_time_idx", None)):
+            return False
+        if not callable(getattr(brain, "_update_colormap_range", None)):
+            return False
+        meshes = getattr(brain, "_layered_meshes", None)
+        data = getattr(brain, "_data", None)
+        if not isinstance(meshes, dict) or not isinstance(data, dict):
+            return False
+        for hemi in self.hemispheres:
+            mesh = meshes.get(hemi)
+            hemi_data = data.get(hemi)
+            if mesh is None or not isinstance(hemi_data, dict):
+                return False
+            overlays = getattr(mesh, "_overlays", None)
+            if not overlays or "data" not in overlays:
+                return False
+            if getattr(mesh, "_actor", None) is None:
+                return False
+            if hemi_data.get("array") is None:
+                return False
+            vertices = hemi_data.get("vertices")
+            if vertices is None:
+                return False
+            expected = self._lh_vertno if hemi == "lh" else self._rh_vertno
+            if not np.array_equal(
+                np.asarray(vertices, dtype=np.int64), expected
+            ):
+                return False
+        return True
+
+    def _can_update_in_place(self) -> bool:
+        return self._in_place_ready and self._has_updateable_layers()
+
+    def _update_in_place(
+        self,
+        lh_data: NDArray[np.floating],
+        rh_data: NDArray[np.floating],
+        fmin: float | None,
+        fmid: float | None,
+        fmax: float | None,
+    ) -> None:
+        """Update the existing overlay scalars without rebuilding the mesh.
+
+        Uses the same MNE mechanism MNE itself uses to advance displayed data
+        over time (``_update_current_time_idx``): replace each hemisphere's
+        4098 source values, reuse the cached smoothing operator, recompute the
+        colour range exactly like ``add_data``, and update the ``data`` overlay
+        of the persistent mesh.
+        """
+        brain = self._brain
+        assert brain is not None
+        displays = self._display_data(lh_data, rh_data)
+        if not displays:
+            raise VisualizationError("No hemispheres configured for display.")
+
+        data = brain._data
+        for hemi, values, vertno in displays:
+            hemi_data = data.get(hemi)
+            if not isinstance(hemi_data, dict):
+                raise VisualizationError(
+                    f"In-place update unavailable for hemisphere '{hemi}'."
+                )
+            stored = hemi_data.get("vertices")
+            if stored is None or not np.array_equal(
+                np.asarray(stored, dtype=np.int64), vertno
+            ):
+                raise VisualizationError(
+                    f"{hemi.upper()} vertices changed; refusing in-place update."
+                )
+            hemi_data["array"] = np.asarray(values, dtype=float)
+
+        if fmin is None:
+            assert _mne_update_limits is not None
+            # Replicate ``add_data``'s per-hemisphere limit computation: later
+            # displayed hemispheres override earlier ones (same order/merging).
+            for _hemi, values, _vertno in displays:
+                fmin, fmid, fmax = _mne_update_limits(
+                    None, None, None, None, np.asarray(values, dtype=float)
+                )
+        assert fmin is not None and fmid is not None and fmax is not None
+        brain._update_colormap_range(
+            fmin=float(fmin), fmid=float(fmid), fmax=float(fmax), alpha=1.0
+        )
+        brain._update_current_time_idx(0)
 
     def _refresh_render(self) -> None:
         if self._config.offscreen:
@@ -689,6 +849,7 @@ class CortexViewer:
             self._state = ViewerState.CLOSED
             brain = self._brain
             self._brain = None
+            self._in_place_ready = False
         if brain is not None:
             with self._render_lock:
                 try:
@@ -717,22 +878,76 @@ class RealtimeCortexBridge:
     ----------
     viewer
         Persistent :class:`CortexViewer` (created on the GUI thread).
+    engine
+        Optional Phase 8 :class:`~brain_sloreta.realtime.RealtimeEngine`.
+        When attached, every :meth:`pump` (and :meth:`stop`) drains the
+        engine's result queue and releases those ``WindowResult`` objects.
+        The callback hand-off already carries the newest estimate, so the
+        queued copies are not needed by this consumer and must not be
+        retained (each one owns a full source-estimate array).
     """
 
-    def __init__(self, viewer: CortexViewer) -> None:
+    def __init__(self, viewer: CortexViewer, engine: Any | None = None) -> None:
         self._viewer = viewer
+        self._engine: Any | None = None
         self._lock = threading.Lock()
         self._pending: Any | None = None
         self._pending_perf: float | None = None
         self._dropped = 0
         self._n_pumped = 0
         self._n_errors = 0
+        self._n_drained = 0
         self._last_timings: VisualizationTimings | None = None
         self._last_result: Any | None = None
+        if engine is not None:
+            self.attach_engine(engine)
 
     @property
     def viewer(self) -> CortexViewer:
         return self._viewer
+
+    @property
+    def engine(self) -> Any | None:
+        """The engine whose result queue this consumer drains (if attached)."""
+        with self._lock:
+            return self._engine
+
+    def attach_engine(self, engine: Any | None) -> None:
+        """Attach (or detach) the engine queue drained on every pump."""
+        with self._lock:
+            self._engine = engine
+
+    @property
+    def drained_count(self) -> int:
+        """Number of queued results released by this consumer so far."""
+        with self._lock:
+            return self._n_drained
+
+    def _drain_engine_queue(self) -> int:
+        """Release results the engine queued in addition to the callback.
+
+        With ``on_result`` the newest estimate is already in the pending
+        slot; leaving the queue copies unread retains one full
+        ``(8196, 1000)`` array per produced result. Draining keeps consumer
+        memory bounded without changing the engine or its queue semantics.
+        """
+        engine = self._engine
+        if engine is None:
+            return 0
+        drain = getattr(engine, "drain_results", None)
+        if not callable(drain):
+            return 0
+        try:
+            released = drain()
+        except Exception as exc:  # noqa: BLE001 - rendering must not fail here
+            logger.debug("Draining engine results failed: %s", exc)
+            return 0
+        count = len(released)
+        del released  # drop the last references immediately
+        if count:
+            with self._lock:
+                self._n_drained += count
+        return count
 
     @property
     def dropped_count(self) -> int:
@@ -787,6 +1002,7 @@ class RealtimeCortexBridge:
 
         Returns the update timings, or ``None`` when nothing is pending.
         """
+        self._drain_engine_queue()
         with self._lock:
             if self._pending is None:
                 return None
@@ -815,7 +1031,8 @@ class RealtimeCortexBridge:
         return timings
 
     def stop(self) -> None:
-        """Discard any pending estimate (no rendering)."""
+        """Discard any pending estimate and release queued engine results."""
+        self._drain_engine_queue()
         with self._lock:
             self._pending = None
             self._pending_perf = None

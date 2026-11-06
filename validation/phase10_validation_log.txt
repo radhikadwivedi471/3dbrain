@@ -1,0 +1,61 @@
+Phase 10 PySide6 GUI real-data end-to-end validation
+generated_utc: 2026-11-04T16:37:44.665480+00:00
+recording: eyeblinknishant (32 ch, 500 Hz)
+replay segment: samples 1000:18000
+LSL replay outlet started: phase10-validation-55fd9d8ea864 (speed=1.0, handshake attempts=1)
+state: DISCOVERING (refresh)…
+  discovered streams: [('BrainVision-EEG-Replay', 32, 500.0)]
+state: CONNECTING → ANALYZING DEVICE → PREPARING MODEL …
+  device: ch=32 sfreq=500 Hz  (stream 'BrainVision-EEG-Replay')
+  geometry: configured_montage (mri)  reference: unknown
+  model: anatomy=fsaverage src=oct6 n=8196 fwd=READY (cached or prepared) inv=READY (cached or prepared) slor=READY (cached or prepared)
+state: RUNNING (run 1)…
+  run1 estimates: 5 (target 5)
+  run1 cortex updates rendered: 3
+  brain data layers: 2
+  screenshot: phase10_gui_run1.png (1920x974) saved=True
+state: STOPPING → READY …
+state: RUNNING (run 2, restart)…
+  run2 estimates: 2 (target 2)
+state: DISCONNECTED (viewer persists)…
+closing GUI (ordered shutdown)…
+  leftover realtime threads: none
+
+checks
+  initial_state_disconnected: True
+  initial_start_disabled: True
+  stream_discovered: True
+  stream_selected: True
+  connection_succeeded: True
+  metadata_channels: True
+  metadata_sfreq: True
+  metadata_channel_names: True
+  model_ready: True
+  cortex_viewer_created: True
+  cortex_embedded: True
+  start_worked: True
+  estimates_produced_run1: True
+  eeg_arrived: True
+  eeg_chunks_tapped: True
+  cortex_updated_run1: True
+  both_hemispheres: True
+  one_persistent_brain: True
+  gui_screenshot_saved: True
+  stop_worked: True
+  restart_start_worked: True
+  estimates_produced_run2: True
+  cortex_updated_after_restart: True
+  in_place_updates_used: True
+  second_stop_worked: True
+  disconnected: True
+  viewer_persistent_after_disconnect: True
+  shutdown_flag: True
+  viewer_closed: True
+  workers_finished: True
+  inlet_released: True
+  no_realtime_threads_left: True
+  stream_removed: True
+
+real-data validation through GUI (no synthetic EEG): True
+duration_s: 22.8
+all checks passed: True

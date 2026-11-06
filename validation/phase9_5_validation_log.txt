@@ -1,0 +1,58 @@
+Phase 9.5 real-data 3D cortex visualization validation (optimized)
+generated_utc: 2026-11-04T14:43:46.241612+00:00
+locked parameters: sfreq=500 Hz, window=1000 samples, update=125 samples, windows_to_visualize=12
+subjects_dir: D:\3dbrain\data\mne\MNE-fsaverage-data
+  local fsaverage surfaces: ok (lh.inflated, rh.inflated)
+recordings found: 7 in D:\3dbrain\eeg data
+  using real recording: eyeblinknishant
+  recording: 32 channels, 500 Hz, 18580 samples
+  source space: 8196 sources (LH=4098, RH=4098)
+  prepared inverse reused (no model preparation in the loop)
+  LSL replay stream: phase9-validation-5e44613aa9eb (2375 real samples, speed=1.0)
+  viewer: ONE persistent Brain instance (id=0x1f9d5a4cc50)
+  viewer hemispheres: ('lh', 'rh')
+    update 1: sequence=0 window=0:1000 reduction=60.2 ms render=2013.1 ms latency=2104.1 ms hemi_layers=2 vertices_verified=True
+      screenshot: phase9_5_update_01.png (826x826)
+    update 2: sequence=3 window=375:1375 reduction=65.7 ms render=362.1 ms latency=976.9 ms hemi_layers=2 vertices_verified=True
+    update 3: sequence=4 window=500:1500 reduction=89.4 ms render=413.4 ms latency=751.0 ms hemi_layers=2 vertices_verified=True
+    update 4: sequence=5 window=625:1625 reduction=96.9 ms render=528.0 ms latency=682.7 ms hemi_layers=2 vertices_verified=True
+    update 5: sequence=6 window=750:1750 reduction=75.2 ms render=485.0 ms latency=593.1 ms hemi_layers=2 vertices_verified=True
+    update 6: sequence=7 window=875:1875 reduction=73.6 ms render=599.4 ms latency=686.7 ms hemi_layers=2 vertices_verified=True
+    update 7: sequence=8 window=1000:2000 reduction=117.0 ms render=458.7 ms latency=605.8 ms hemi_layers=2 vertices_verified=True
+    update 8: sequence=9 window=1125:2125 reduction=106.8 ms render=487.7 ms latency=626.1 ms hemi_layers=2 vertices_verified=True
+    update 9: sequence=10 window=1250:2250 reduction=66.0 ms render=487.2 ms latency=578.6 ms hemi_layers=2 vertices_verified=True
+    update 10: sequence=11 window=1375:2375 reduction=54.8 ms render=181.9 ms latency=260.3 ms hemi_layers=2 vertices_verified=True
+      screenshot: phase9_5_update_last.png (1x1)
+  engine stopped cleanly (updates=12, errors=0)
+  consumer: drained=12 queued_after=0 pending<=0 in_place=9 full_redraws=1
+  activity change: LH max|delta|=2.541e+01, RH max|delta|=2.400e+01
+
+visualization timing (separate from Phase 8 scientific timing)
+  n_updates             : 10
+  mean update (render)  : 601.6 ms
+  max  update (render)  : 2013.1 ms
+  mean latency (queue+render): 786.5 ms
+  max  latency          : 2104.1 ms
+  dropped (superseded)  : 2
+  errors                : 0
+  mesh updates          : in_place=9, full_redraws=1
+  consumer queue        : drained=12, queued_after=0
+  Phase 8 scientific timing (unchanged): mean total 717.9 ms
+
+checks
+  updates_visualized: True
+  one_persistent_brain: True
+  both_hemisphere_layers: True
+  lh_activity_changes: True
+  rh_activity_changes: True
+  vertices_verified: True
+  screenshots_saved: True
+  engine_queue_consumed: True
+  in_place_updates_used: True
+  only_one_full_redraw: True
+  stream_removed: True
+  viewer_closed: True
+
+real-data validation (no synthetic EEG/source estimates): True
+duration_s: 21.9
+all checks passed: True
