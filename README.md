@@ -63,18 +63,31 @@ Tests are organized as:
 4. GUI tests (Phase 10)
 5. end-to-end tests
 
+Every test and validation driver runs against the single reference
+recording `eeg data/eyeblinknishant.vhdr`; drivers abort with a clear
+message if that recording is missing.
+
 ## Project layout
 
 ```
 brain_sloreta/
-├── main.py      # entry point
-├── gui.py       # PySide6 GUI (Phase 10)
-├── eeg.py       # CommonEEG + LSL acquisition boundary
-├── device.py    # Device Analyzer / metadata validation (Phase 3)
-├── model.py     # fsaverage, BEM, source space, forward, inverse, cache
-├── sloreta.py   # real-time preprocessing + sLORETA
-├── config.py    # central scientific configuration
-└── logging_setup.py
+├── main.py           # entry point (python -m brain_sloreta.main)
+├── eeg.py            # CommonEEG + LSL acquisition boundary
+├── device.py         # Device Analyzer / metadata validation (Phase 3)
+├── model.py          # fsaverage, BEM, source space, forward, inverse, cache
+├── sloreta.py        # real-time preprocessing + sLORETA
+├── realtime.py       # RealtimeEngine worker + RealtimeStats
+├── lsl_replay.py     # recorded EEG → LSL stream replay
+├── recordings.py     # discovery + prepare_recorded_pipeline for raw files
+├── visualization.py  # cortex / sensor figure helpers
+├── config.py         # central scientific configuration
+├── logging_setup.py
+└── gui/              # PySide6 desktop shell (Phase 10)
+    ├── app.py            # QApplication bootstrap
+    ├── main_window.py    # layout, state machine, run loop
+    ├── widgets.py        # theme, EEG oscilloscope, cortex host
+    ├── workers.py        # QThread bridges
+    └── state.py          # AppState enum
 ```
 
 ## Scientific notes (V1)

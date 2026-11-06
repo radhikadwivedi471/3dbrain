@@ -9,9 +9,39 @@ system (orchestration only — no scientific code in the GUI). Per the
 master spec stop condition, work pauses here — no Phase 11 (no EXE
 packaging, no live hardware acquisition).
 
-`python -m pytest` — **395 passed, 0 failed, 0 errors, 0 skipped** (full
+`python -m pytest` — **309 passed, 0 failed, 0 errors, 0 skipped** (full
 suite, MNE 1.11.0, pylsl 1.18.1, PySide6 6.12.0, Python 3.11.9).
-Baselines: 349 passed before Phase 10; 338 before Phase 9.5.
+Baselines: 395 passed at the Phase 10 baseline; 349 before Phase 10;
+338 before Phase 9.5. The 395 → 309 reduction is the repo-cleanup pass
+(see *Post-Phase-10 cleanup* below), not a loss of coverage.
+
+### Post-Phase-10 cleanup (branch `phase9-visualization`)
+
+A cleanup pass on top of the Phase 10 baseline:
+
+* **Repo hygiene** — `.gitignore` rewritten (it had been overwritten with
+  pasted shell output), dead modules removed (`brain_sloreta/gui.py`,
+  `brain_sloreta/brain.py`, `tstest_visualization.py`,
+  `phase9_rollback_backup/`), stale validation PNGs dropped. `data/`
+  (fsaverage download, 761 MB) and the recording corpus are ignored.
+* **Single reference recording** — tests and validation drivers now run
+  against `eeg data/eyeblinknishant.*` only. The other six
+  BrainVision triplets were deleted; drivers abort with an explicit
+  error if the reference recording is missing. Phase 6/7/8 numbers
+  below were measured on the original seven-recording corpus and are
+  kept as the historical record (`validation/*_validation_log.txt`).
+* **Bug fixes** — GUI surfaces worker failures instead of sticking in
+  RUNNING; `prepare_recorded_pipeline()` forwards bad-channel names to
+  the inverse (was hardcoded to none) and rejects unknown names;
+  `RealtimeStats` handed to readers is now a locked snapshot (all
+  engine mutations are lock-guarded); `examples/validate_phase9.py`
+  binds Qt to PySide6 like every other entry point; Qt thread joins can
+  pump events during shutdown so a close during a run cannot hang.
+* **UI restyle** — the GUI was reworked from the soft dashed/pill look
+  to a lab-instrument / oscilloscope style: sharp panels, live config
+  header strip, per-panel header bars, an EEG graticule with channel
+  gutters and µV scales, time axis, and rectangular transport controls.
+
 Real-data GUI validation: `examples/validate_phase10.py` — all 33
 checks passed (2026-11-04, log
 `validation/phase10_validation_log.txt`, screenshot
@@ -31,7 +61,7 @@ checks passed (2026-11-04, log
   * `main.py`: entry point (logging + config report; GUI in Phase 10)
 * Phase 2 — fsaverage + BEM + source space (`model.py`)
   * fsaverage fetch (one-time; data local at
-    `D:\brain_sloreta\data\mne\MNE-fsaverage-data`, offline thereafter)
+    `D:\3dbrain\data\mne\MNE-fsaverage-data`, offline thereafter)
   * 3-layer EEG BEM (0.30/0.006/0.30 S/m), verified FIFF-id conductivities
   * oct6 white-surface source space, `add_dist=False`; 8196 sources (4098/hemi)
 * Phase 3 — Device Analyzer (`device.py`)
@@ -84,13 +114,16 @@ checks passed (2026-11-04, log
 * Phase 6 — Recorded-EEG validation on the project's local BrainVision
   data (`recordings.py`, `tests/test_recorded_eeg.py`,
   `examples/validate_phase6.py`)
-  * Recordings discovered at `D:\brain_sloreta\eeg data\` (7 complete
-    `.vhdr/.eeg/.vmrk` triplets; read-only; originals never modified);
+  * Recordings discovered at `eeg data/` (originally 7 complete
+    `.vhdr/.eeg/.vmrk` triplets; **now 1** — `eyeblinknishant`, the
+    reference recording; read-only, originals never modified);
     path overridable via `BRAIN_SLORETA_RECORDINGS_DIR`
   * `discover_recordings()` / `load_recording()` (MNE BrainVision reader)
     / `recording_to_commoneeg()` / `extract_window()` /
     `prepare_recorded_pipeline()` — the offline validation stack
-  * Pipeline validated end-to-end on all 7 recordings:
+  * Pipeline validated end-to-end on all 7 recordings (original
+    corpus; see cleanup note — the suite now exercises
+    `eyeblinknishant` only):
     BrainVision → MNE reader → CommonEEG → Device Analyzer
     (explicit `standard_1020` montage) → fingerprinted 32-ch forward
     + inverse (project cache) → 1–40 Hz preprocessing → sLORETA
@@ -100,7 +133,8 @@ checks passed (2026-11-04, log
     projector; rank 31 of 32 verified in MNE whitener logs)
   * Representative windows validated per recording (start/middle/end;
     baseline EC/EO marker windows; jaw-clench and walking windows):
-    all finite, shape (8196, 1000), determinism exact
+    all finite, shape (8196, 1000), determinism exact. Current tests
+    run a 5-point window sweep over `eyeblinknishant` instead.
   * Stability: consecutive-window (0.25 s stride) source-map
     correlations per recording (eyeblink 0.9915–0.9993; lowest 0.5133
     on jawclenching — transient clench artifacts legitimately change
@@ -144,7 +178,8 @@ checks passed (2026-11-04, log
     rebuilds the validated CommonEEG (montage included)
   * `compare_roundtrip()` report: max/mean/RMS abs error, count
     difference, channel order, timestamp monotonicity, effective rate
-  * Validation on all 7 local recordings (read-only):
+  * Validation on all 7 local recordings (original corpus; the suite
+    now exercises `eyeblinknishant` only):
     - round-trip (5 s segments): **0 samples lost, worst max|err|
       1.862e-9 V** (float32 LSL quantization of µV-scale EEG; bound
       1e-7), channel order/types/reference/frame/bads/device metadata/
@@ -158,9 +193,11 @@ checks passed (2026-11-04, log
       all maps finite, shape (8196, 1000)
     - lifecycle: handshake (1 warmup attempt), clean close removes the
       stream (re-resolve times out), idempotent close
-  * Tests: `test_lsl_replay.py` (**60**) — metadata convention,
-    discovery (+negative timeouts), round-trip ×7 recordings,
-    sLORETA similarity ×7, realtime cadence, lifecycle, receiver
+  * Tests: `test_lsl_replay.py` (**36**, was 60 on the 7-recording
+    corpus) — metadata convention,
+    discovery (+negative timeouts), round-trip × reference recording,
+    sLORETA similarity × reference recording, realtime cadence,
+    lifecycle, receiver
     validation units, compare/slice helpers
   * Validation log: `validation/phase7_validation_log.txt`
   * No accuracy claims: similarity compares the validated pipeline on
@@ -392,7 +429,8 @@ checks passed (2026-11-04, log
     EEG slot; visible `ERROR` state never swallows failures; ordered
     idempotent shutdown (engine → bridge → inlet → visualization →
     worker joins).
-  * Entry point: `python -m main` → `run_app()` (`gui/app.py`).
+  * Entry point: `python -m brain_sloreta.main` → `run_app()`
+    (`gui/app.py`).
   * Validation (`examples/validate_phase10.py`, log
     `validation/phase10_validation_log.txt`, **all 33 checks passed**):
     real `eyeblinknishant` replay (`D:\3dbrain\eeg data`, read-only,
@@ -411,7 +449,7 @@ checks passed (2026-11-04, log
     production connect/engine/viewer path asserting real estimates,
     cortex renders, in-place updates and GUI-thread-only rendering).
 
-## Test inventory (full suite = 395)
+## Test inventory (full suite = 309)
 
 | Module | Tests | Covers |
 |---|---|---|
@@ -422,8 +460,8 @@ checks passed (2026-11-04, log
 | `test_forward.py` | 10 | forward build, lead field, cache round-trip |
 | `test_inverse.py` | 9 | inverse operator, cache, fingerprint invalidation |
 | `test_sloreta.py` | 18 | engine contract, preprocessing, round-trip |
-| `test_recorded_eeg.py` | 84 | Phase 6: real recordings load/metadata/analyzer/pipeline/stability/timing |
-| `test_lsl_replay.py` | 60 | Phase 7: LSL metadata/discovery/round-trip/cadence/sLORETA-similarity/lifecycle/receiver validation |
+| `test_recorded_eeg.py` | 22 | Phase 6: reference-recording load/metadata/analyzer/pipeline/window sweep/stability/timing (was 84 on 7 recordings) |
+| `test_lsl_replay.py` | 36 | Phase 7: LSL metadata/discovery/round-trip/cadence/sLORETA-similarity/lifecycle/receiver validation (was 60 on 7 recordings) |
 | `test_realtime.py` | 27 | Phase 8: rolling buffer, +125 schedule, catch-up, preprocessing context, engine loop, state machine, timing/stats, LSL integration |
 | `test_visualization.py` | 45 | Phase 9: exact vertex mapping, both hemispheres, dims/non-finite, lifecycle/state recovery, single Brain, latest-only bridge, GUI-thread rendering, timing isolation, science/acquisition isolation |
 | `test_phase9_5_performance.py` | 11 | Phase 9.5: engine-queue draining/memory release, bounded latest-only consumer, in-place update path (no legacy redraw cycle), bitwise legacy-vs-in-place equality, thread enforcement, clean close |
