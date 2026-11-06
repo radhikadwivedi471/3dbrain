@@ -27,6 +27,7 @@ Threading contract
 from __future__ import annotations
 
 import threading
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -306,21 +307,47 @@ class TappedSampleSource:
         self._inner.close()
 
 
-def wait_qthread(thread: QThread | None, ms: int = 15000) -> bool:
+def wait_qthread(
+    thread: QThread | None, ms: int = 15000, *, pump: bool = False
+) -> bool:
     """Join a worker thread without deadlocking the GUI event loop.
 
-    Returns True when the thread finished in time. Queued signals
-    delivered while blocked are processed after the wait — the GUI state
-    machine still sees every message.
+    Returns True when the thread finished in time; a thread that outlives
+    ``ms`` is logged as an error and left running (never silently
+    abandoned without a log line).
+
+    With ``pump=True`` the Qt event loop is serviced in short slices while
+    waiting, so a long join cannot freeze the window. Only use it where
+    every signal handler is already re-entrancy-safe (``shutdown()``
+    guards all of them with ``_shutting_down``).
     """
     if thread is None:
         return True
     if not thread.isRunning():
         return True
-    finished = thread.wait(ms)
-    if not finished:
-        logger.error("Worker thread %s did not finish within %d ms.", thread, ms)
-    return bool(finished)
+    if not pump:
+        finished = thread.wait(ms)
+        if not finished:
+            logger.error(
+                "Worker thread %s did not finish within %d ms.", thread, ms
+            )
+        return bool(finished)
+
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance()
+    deadline = time.perf_counter() + ms / 1000.0
+    slice_ms = 50
+    while True:
+        if thread.wait(slice_ms):
+            return True
+        if time.perf_counter() >= deadline:
+            logger.error(
+                "Worker thread %s did not finish within %d ms.", thread, ms
+            )
+            return False
+        if app is not None:
+            app.processEvents()
 
 
 __all__ = [

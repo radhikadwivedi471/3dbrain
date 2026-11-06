@@ -27,6 +27,7 @@ Usage (from the project root ``D:\\3dbrain``)::
 
 from __future__ import annotations
 
+import os
 import sys
 import time
 import uuid
@@ -34,11 +35,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
-from PyQt5.QtWidgets import QApplication
+
+# One Qt binding for the whole process (GUI + pyvistaqt); must be set
+# before the first qtpy import (brain_sloreta.visualization pulls it in).
+os.environ.setdefault("QT_API", "pyside6")
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
+
+from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from brain_sloreta.config import default_config
 from brain_sloreta.device import analyze_eeg

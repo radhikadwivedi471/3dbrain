@@ -60,7 +60,7 @@ from __future__ import annotations
 import queue
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from typing import Any, Callable, Protocol
 
@@ -208,6 +208,10 @@ class RealtimeStats:
     @property
     def mean_end_to_end_s(self) -> float:
         return self.sum_end_to_end_s / self.n_updates if self.n_updates else 0.0
+
+    def snapshot(self) -> "RealtimeStats":
+        """Immutable copy of the current counters (safe to read cross-thread)."""
+        return replace(self)
 
 
 # ---------------------------------------------------------------------------
@@ -586,8 +590,13 @@ class RealtimeEngine:
 
     @property
     def stats(self) -> RealtimeStats:
-        """Live stats object (read after ``stop()`` for a settled run)."""
-        return self._stats
+        """Point-in-time snapshot of the run counters.
+
+        The worker mutates the live counters under ``_lock``; readers get
+        a copy so a GUI-thread poll can never observe a torn update.
+        """
+        with self._lock:
+            return self._stats.snapshot()
 
     @property
     def error(self) -> BaseException | None:
@@ -786,7 +795,8 @@ class RealtimeEngine:
                     t1 = time.perf_counter()
                     self._buffer.append(chunk)
                     self._acc_buffer += time.perf_counter() - t1
-                    self._stats.samples_received += int(chunk.n_times)
+                    with self._lock:
+                        self._stats.samples_received += int(chunk.n_times)
                 self._process_due()
         except BaseException as exc:  # noqa: BLE001 - surfaced via .error
             with self._lock:
@@ -822,7 +832,8 @@ class RealtimeEngine:
                     (oldest + self._update_n - 1) // self._update_n
                 ) * self._update_n
                 skipped = (new_start - self._next_start) // self._update_n
-                self._stats.windows_skipped += int(skipped)
+                with self._lock:
+                    self._stats.windows_skipped += int(skipped)
                 logger.warning(
                     "Buffer overrun: skipping %d window(s) to sample %d.",
                     skipped, new_start,
@@ -883,7 +894,8 @@ class RealtimeEngine:
         except SloretaError as exc:
             status = "error"
             error = str(exc)
-            self._stats.n_errors += 1
+            with self._lock:
+                self._stats.n_errors += 1
             logger.error(
                 "Window %d (samples %d:%d) failed: %s", seq, start, end, exc
             )
@@ -908,20 +920,21 @@ class RealtimeEngine:
             end_to_end_s=end_to_end_s,
         )
 
-        st = self._stats
-        st.n_updates += 1
-        st.sum_preprocess_s += preprocess_s
-        st.max_preprocess_s = max(st.max_preprocess_s, preprocess_s)
-        st.sum_sloreta_s += sloreta_s
-        st.max_sloreta_s = max(st.max_sloreta_s, sloreta_s)
-        st.sum_total_scientific_s += timings.total_scientific_s
-        st.max_total_scientific_s = max(
-            st.max_total_scientific_s, timings.total_scientific_s
-        )
-        st.sum_end_to_end_s += end_to_end_s
-        st.max_end_to_end_s = max(st.max_end_to_end_s, end_to_end_s)
-        if seq == 0 and self._started_perf is not None:
-            st.first_result_latency_s = now - self._started_perf
+        with self._lock:
+            st = self._stats
+            st.n_updates += 1
+            st.sum_preprocess_s += preprocess_s
+            st.max_preprocess_s = max(st.max_preprocess_s, preprocess_s)
+            st.sum_sloreta_s += sloreta_s
+            st.max_sloreta_s = max(st.max_sloreta_s, sloreta_s)
+            st.sum_total_scientific_s += timings.total_scientific_s
+            st.max_total_scientific_s = max(
+                st.max_total_scientific_s, timings.total_scientific_s
+            )
+            st.sum_end_to_end_s += end_to_end_s
+            st.max_end_to_end_s = max(st.max_end_to_end_s, end_to_end_s)
+            if seq == 0 and self._started_perf is not None:
+                st.first_result_latency_s = now - self._started_perf
 
         self._seq += 1
         self._next_start += self._update_n
@@ -948,13 +961,15 @@ class RealtimeEngine:
         except queue.Full:
             try:
                 self._results.get_nowait()  # drop oldest, keep newest
-                self._stats.dropped_results += 1
+                with self._lock:
+                    self._stats.dropped_results += 1
             except queue.Empty:
                 pass
             try:
                 self._results.put_nowait(result)
             except queue.Full:
-                self._stats.dropped_results += 1
+                with self._lock:
+                    self._stats.dropped_results += 1
         if self._on_result is not None:
             try:
                 self._on_result(result)

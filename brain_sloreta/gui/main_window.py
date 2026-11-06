@@ -783,6 +783,12 @@ class MainWindow(QMainWindow):
     def _on_run_tick(self) -> None:
         if self._shutting_down:
             return
+        # A crashed worker sets engine.error and leaves the engine STOPPED;
+        # without this check the window would sit in RUNNING forever.
+        engine = self._engine
+        if engine is not None and engine.error is not None:
+            self._fail(f"Realtime loop failed: {engine.error!r}")
+            return
         bridge = self._bridge
         if bridge is not None:
             try:
@@ -883,10 +889,11 @@ class MainWindow(QMainWindow):
             except Exception as exc:  # noqa: BLE001
                 logger.error("Viewer close during shutdown failed: %s", exc)
 
-        # 5. worker threads
-        wait_qthread(self._discovery, ms=15000)
+        # 5. worker threads (pump events while joining: every handler is
+        #    guarded by _shutting_down, so a long join cannot freeze the UI)
+        wait_qthread(self._discovery, ms=15000, pump=True)
         self._discovery = None
-        wait_qthread(self._connect_worker, ms=15000)
+        wait_qthread(self._connect_worker, ms=15000, pump=True)
         self._connect_worker = None
         logger.info("MainWindow shutdown complete.")
 

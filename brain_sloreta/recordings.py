@@ -241,8 +241,18 @@ def prepare_recorded_pipeline(
         raise RecordingError("device validation failed; refusing to build pipeline.")
     geometry = dataclasses.replace(device_report.geometry, reference="average")
     config = config or default_config()
+    # Bad channels flagged by the analyzer/reader must reach the inverse
+    # operator (they are excluded from the data the operator is built for).
+    # An unknown name is an inconsistency, never something to drop silently.
+    summary = getattr(device_report, "metadata_summary", None) or {}
+    bads = tuple(str(b) for b in summary.get("bads", ()))
+    unknown = sorted(set(bads) - set(geometry.ch_names))
+    if unknown:
+        raise RecordingError(
+            f"bad channels not present in the validated geometry: {unknown}"
+        )
     anatomy_obj = anatomy
     forward = prepare_forward(anatomy_obj, geometry, config, use_cache=True)
-    inverse = prepare_inverse(forward, config, bads=(), use_cache=True)
+    inverse = prepare_inverse(forward, config, bads=bads, use_cache=True)
     engine = SloretaEngine(inverse, config)
     return engine, geometry
