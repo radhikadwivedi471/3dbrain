@@ -107,13 +107,16 @@ def main() -> int:
 
     try:
         # -- real recording → replay segment --------------------------------
-        recordings = discover_recordings()
-        rec = next(
-            (r for r in recordings if r.name == RECORDING_NAME),
-            recordings[0] if recordings else None,
-        )
+        recordings = [
+            r
+            for r in discover_recordings()
+            if r.name == RECORDING_NAME
+        ]
+        rec = recordings[0] if recordings else None
         if rec is None:
-            raise RuntimeError("no recordings found for validation")
+            raise RuntimeError(
+                f"reference recording {RECORDING_NAME!r} not found"
+            )
         raw = load_recording(rec.vhdr_path)
         eeg = recording_to_commoneeg(raw, source_name=rec.name)
         segment = slice_commoneeg(eeg, SEGMENT_START, SEGMENT_N)

@@ -764,7 +764,11 @@ def _load_recorded_segment(name: str, start: int, n: int) -> CommonEEG:
         slice_commoneeg,
     )
 
-    rec = next(r for r in discover_recordings() if r.name == name)
+    rec = next(
+        (r for r in discover_recordings() if r.name == name), None
+    )
+    if rec is None:
+        pytest.skip(f"recording {name!r} not available")
     raw = load_recording(rec.vhdr_path)
     eeg = recording_to_commoneeg(raw, source_name=rec.name)
     return slice_commoneeg(eeg, start, n)
@@ -916,7 +920,7 @@ class TestLslIntegration:
     def test_lsl_deterministic_two_runs(self, recorded_engine) -> None:
         """#18 Two LSL replays of the same segment → repeatable estimates."""
         n = WINDOW_N + UPDATE_N  # 1125 → 2 windows
-        segment = _load_recorded_segment("jawclenchingnishant", 500, n)
+        segment = _load_recorded_segment("eyeblinknishant", 500, n)
         runs = []
         for _ in range(2):
             results, engine = collect_lsl_results(segment, recorded_engine, 2)

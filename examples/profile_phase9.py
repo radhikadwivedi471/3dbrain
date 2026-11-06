@@ -492,12 +492,14 @@ def main() -> int:
     )
 
     subjects_dir = resolve_local_subjects_dir()
-    recordings = discover_recordings()
+    recordings = [
+        r for r in discover_recordings() if r.name == RECORDING_NAME
+    ]
     if not recordings:
-        raise RuntimeError("no local BrainVision recordings found.")
-    rec = next(
-        (r for r in recordings if r.name == RECORDING_NAME), recordings[0]
-    )
+        raise RuntimeError(
+            f"reference recording {RECORDING_NAME!r} not found."
+        )
+    rec = recordings[0]
     log(f"recording: {rec.name} ({rec.vhdr_path})")
     raw = load_recording(rec.vhdr_path)
     eeg = recording_to_commoneeg(raw, source_name=rec.name)

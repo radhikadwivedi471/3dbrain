@@ -8,8 +8,9 @@ Pipeline under test (transport only):
 LSL is a transport mechanism, not part of the scientific engine; the
 CommonEEG boundary must survive the round trip bit-exactly (float32 LSL
 format aside) so the validated Phase 5/6 science applies unchanged to
-LSL-received data. Uses the project's local BrainVision recordings (or a
-synthetic CommonEEG where no recording is needed).
+LSL-received data. Uses the project's single reference recording
+(``eyeblinknishant``) or a synthetic CommonEEG where no recording is
+needed.
 """
 
 from __future__ import annotations
@@ -51,7 +52,8 @@ from brain_sloreta.sloreta import preprocess_window
 logger = get_logger("tests.lsl_replay")
 
 RECORDINGS = discover_recordings()
-RECORDING_NAMES = tuple(r.name for r in RECORDINGS)
+#: Single-recording scope: every real-data check uses ``eyeblinknishant``.
+RECORDING_NAMES = ("eyeblinknishant",)
 
 #: Round-trip error bound: LSL transports float32; measured maxima on the
 #: local recordings are <= 2e-9 V (float32 quantization of microvolt-scale
@@ -125,7 +127,7 @@ def sloreta_engine():
         pytest.skip("no local recordings")
     config = default_config()
     anatomy = prepare_anatomy(config)
-    eeg = _load_segment(RECORDINGS[0].name, 0, CADENCE_SAMPLES)
+    eeg = _load_segment(RECORDING_NAMES[0], 0, CADENCE_SAMPLES)
     report = analyze_eeg(eeg, config, montage_name="standard_1020")
     assert report.ok, report.issues
     engine, geometry = prepare_recorded_pipeline(anatomy, report, config)
@@ -227,7 +229,7 @@ class TestDiscovery:
 
 
 # ---------------------------------------------------------------------------
-# Round-trip on real recordings (parametrized over all discovered)
+# Round-trip on the reference recording (single-recording scope)
 # ---------------------------------------------------------------------------
 
 

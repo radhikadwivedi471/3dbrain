@@ -174,15 +174,17 @@ def main() -> int:
     )
     log()
 
-    recordings = discover_recordings()
+    recordings = [
+        r for r in discover_recordings() if r.name == "eyeblinknishant"
+    ]
     if not recordings:
-        log("FATAL: no local recordings found.")
+        log("FATAL: reference recording 'eyeblinknishant' not found.")
         return 1
-    log(f"recordings found: {len(recordings)}")
+    log(f"recordings used: {len(recordings)}")
 
     # Shared prepared model (never rebuilt inside the loop; cached)
     anatomy = prepare_anatomy(config)
-    rec = next(r for r in recordings if r.name == "eyeblinknishant")
+    rec = recordings[0]
     raw = load_recording(rec.vhdr_path)
     eeg = recording_to_commoneeg(raw, source_name=rec.name)
     report = analyze_eeg(eeg, config, montage_name="standard_1020")

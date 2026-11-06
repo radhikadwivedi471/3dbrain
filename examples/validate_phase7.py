@@ -1,6 +1,6 @@
-"""Phase 7 validation driver: LSL replay transport on the local recordings.
+"""Phase 7 validation driver: LSL replay transport on the reference recording.
 
-Runs, for every discovered BrainVision recording:
+Runs on ``eyeblinknishant`` (the project's single test recording):
 
     recorded CommonEEG → LSL Replay Outlet → LSL Receiver → CommonEEG
     → numerical round-trip comparison → (same) Device Analyzer inputs
@@ -80,11 +80,14 @@ def main() -> int:
         f"sLORETA cosine > {MIN_COSINE_SIMILARITY}")
     log()
 
-    recordings = discover_recordings()
+    # Single-recording scope: every validation driver uses eyeblinknishant.
+    recordings = [
+        r for r in discover_recordings() if r.name == "eyeblinknishant"
+    ]
     if not recordings:
-        log("FATAL: no local recordings found.")
+        log("FATAL: reference recording 'eyeblinknishant' not found.")
         return 1
-    log(f"recordings found: {len(recordings)}")
+    log(f"recordings used: {len(recordings)}")
     log()
 
     # Shared model (built once; cached by fingerprint)

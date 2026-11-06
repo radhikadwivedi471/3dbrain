@@ -43,17 +43,9 @@ EXPECTED_CH_NAMES = (
     "F4", "F8", "Fp2",
 )
 
-EXPECTED_RECORDING_NAMES = frozenset(
-    {
-        "eyeblinknishant",
-        "jawclenchingnishant",
-        "nishant2tratak18",
-        "Yug_Dev_D1_baseline",
-        "Yug_Dev_D1_baseline_Standing",
-        "Yug_Dev_D1_Loading_Unloading_1",
-        "Yug_Dev_D1_walking",
-    }
-)
+#: The suite runs against exactly one recording (project decision:
+#: every test and validation driver uses ``eyeblinknishant`` only).
+EXPECTED_RECORDING_NAMES = frozenset({"eyeblinknishant"})
 
 WINDOW_SAMPLES = 1000  # 2 s @ 500 Hz (config.window_samples)
 UPDATE_SAMPLES = 125  # 0.25 s stride (config.update_samples)
@@ -119,7 +111,7 @@ def pipeline(device_report, anatomy, config):
 
 
 class TestDiscovery:
-    def test_all_seven_recordings_found(self) -> None:
+    def test_single_reference_recording_found(self) -> None:
         assert set(RECORDING_NAMES) == EXPECTED_RECORDING_NAMES
 
     def test_complete_triplets(self) -> None:
@@ -345,62 +337,31 @@ class TestStabilityAndTiming:
 
 
 class TestRepresentativeConditions:
-    """Condition-specific windows where the recordings provide markers."""
+    """Windows sampled across the whole reference recording.
+
+    The condition-specific marker tests (EC/EO baseline, jaw clench,
+    walking) lived on recordings that are no longer part of the dataset;
+    the replacement checks the same engineering property — the pipeline
+    stays finite and correctly shaped over a long, non-uniform stretch of
+    real EEG.
+    """
 
     @pytest.fixture
-    def baseline_eeg(self):
-        rec = _rec("Yug_Dev_D1_baseline")
-        raw = _load_raw_cached(rec.name)
-        return recording_to_commoneeg(raw, source_name=rec.name), raw
+    def sweep_starts(self, pipeline, config) -> list[int]:
+        eeg = _eeg_for("eyeblinknishant")
+        last = eeg.n_times - WINDOW_SAMPLES - 1
+        # five evenly spaced 2 s windows spanning start → end
+        return [int(round(frac * last)) for frac in (0.0, 0.25, 0.5, 0.75, 1.0)]
 
-    def test_baseline_eyes_closed_and_open(
-        self, baseline_eeg, pipeline, config
-    ) -> None:
-        """Windows right after the EC/EO comments in the baseline recording
-        must both yield finite source estimates (no accuracy claim)."""
+    def test_sweep_windows_finite(self, pipeline, config, sweep_starts) -> None:
         from brain_sloreta.sloreta import preprocess_window
 
-        eeg, raw = baseline_eeg
+        eeg = _eeg_for("eyeblinknishant")
         engine, _ = pipeline
-        ec_onsets = [
-            float(onset)
-            for onset, desc in zip(raw.annotations.onset, raw.annotations.description)
-            if desc.endswith("EC")
-        ]
-        eo_onsets = [
-            float(onset)
-            for onset, desc in zip(raw.annotations.onset, raw.annotations.description)
-            if desc.endswith("EO")
-        ]
-        assert ec_onsets and eo_onsets, "expected EC/EO markers in baseline recording"
-        for onset in (ec_onsets[0], eo_onsets[0]):
-            start = int(round(onset * eeg.sfreq)) + 250
-            window = extract_window(eeg, start, WINDOW_SAMPLES)
-            filtered = preprocess_window(window, eeg.sfreq, config)
-            source = engine.estimate_window(filtered, t0=onset)
-            assert source.data.shape == (8196, WINDOW_SAMPLES)
-            assert np.isfinite(source.data).all()
-
-    def test_jaw_clenching_windows_finite(self, pipeline, config) -> None:
-        from brain_sloreta.sloreta import preprocess_window
-
-        eeg = _eeg_for("jawclenchingnishant")
-        engine, _ = pipeline
-        # jaw-clench artifacts are strong; the pipeline must stay finite
-        for start in (500, eeg.n_times // 2, eeg.n_times - WINDOW_SAMPLES - 500):
+        for start in sweep_starts:
             window = extract_window(eeg, start, WINDOW_SAMPLES)
             filtered = preprocess_window(window, eeg.sfreq, config)
             source = engine.estimate_window(filtered, t0=start / eeg.sfreq)
+            assert source.data.shape == (8196, WINDOW_SAMPLES)
             assert np.isfinite(source.data).all()
-
-    def test_walking_windows_finite(self, pipeline, config) -> None:
-        from brain_sloreta.sloreta import preprocess_window
-
-        eeg = _eeg_for("Yug_Dev_D1_walking")
-        engine, _ = pipeline
-        start = eeg.n_times // 2
-        window = extract_window(eeg, start, WINDOW_SAMPLES)
-        filtered = preprocess_window(window, eeg.sfreq, config)
-        source = engine.estimate_window(filtered, t0=start / eeg.sfreq)
-        assert source.data.shape == (8196, WINDOW_SAMPLES)
-        assert np.isfinite(source.data).all()
+            assert source.data.max() > 0.0

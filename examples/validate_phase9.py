@@ -106,16 +106,18 @@ def main() -> int:
         log("  local fsaverage surfaces: ok (lh.inflated, rh.inflated)")
 
         # -- real recording ----------------------------------------------------
-        recordings = discover_recordings()
-        log(f"recordings found: {len(recordings)} in {PROJECT_ROOT / 'eeg data'}")
+        recordings = [
+            r
+            for r in discover_recordings()
+            if r.name == RECORDING_NAME
+        ]
+        log(f"recordings used: {len(recordings)} in {PROJECT_ROOT / 'eeg data'}")
         if not recordings:
             raise RuntimeError(
-                "no BrainVision recordings found in the active project's "
-                f"'{PROJECT_ROOT / 'eeg data'}' folder."
+                f"reference recording {RECORDING_NAME!r} not found in the "
+                f"active project's '{PROJECT_ROOT / 'eeg data'}' folder."
             )
-        rec = next(
-            (r for r in recordings if r.name == RECORDING_NAME), recordings[0]
-        )
+        rec = recordings[0]
         log(f"  using real recording: {rec.name}")
         raw = load_recording(rec.vhdr_path)
         eeg = recording_to_commoneeg(raw, source_name=rec.name)

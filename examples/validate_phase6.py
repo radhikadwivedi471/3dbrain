@@ -1,6 +1,6 @@
-"""Phase 6 validation driver: full offline pipeline on the local recordings.
+"""Phase 6 validation driver: full offline pipeline on the reference recording.
 
-Runs, for every discovered BrainVision recording:
+Runs on ``eyeblinknishant`` (the project's single test recording):
 
     load → CommonEEG → Device Analyzer → model/cache compatibility
     → window extraction → preprocessing → sLORETA
@@ -63,12 +63,15 @@ def main() -> int:
         f"lambda2={config.lambda2:g}, noise_cov={config.noise_cov}")
     log()
 
-    recordings = discover_recordings()
+    # Single-recording scope: every validation driver uses eyeblinknishant.
+    recordings = [
+        r for r in discover_recordings() if r.name == "eyeblinknishant"
+    ]
     if not recordings:
-        log("FATAL: no local recordings found.")
+        log("FATAL: reference recording 'eyeblinknishant' not found.")
         return 1
 
-    log(f"recordings found: {len(recordings)}")
+    log(f"recordings used: {len(recordings)}")
     for rec in recordings:
         size_mb = rec.eeg_path.stat().st_size / 1e6
         log(f"  - {rec.name}: {rec.vhdr_path.name} "
