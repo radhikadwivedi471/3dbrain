@@ -926,6 +926,11 @@ class EegPlotWidget(QWidget):
             # ring slice for the visible window
             idx = (start + np.arange(window)) % self._cap
             values = self._ring[c, idx] * 1e6  # V → µV for display
+            # The raw recording carries large per-channel DC offsets (the
+            # reference recording reaches ~30 mV). An oscilloscope is
+            # baseline-referenced, so remove the window mean before scaling;
+            # otherwise every trace pins to one edge of its row.
+            values = values - float(np.mean(values))
             peak = float(np.max(np.abs(values))) if window else 0.0
             scale = max(peak, 10.0)  # µV floor
             mid = y0 + row_h / 2.0

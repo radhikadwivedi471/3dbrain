@@ -855,34 +855,34 @@ class MainWindow(QMainWindow):
             self._update_diagnostics()
 
     def _update_diagnostics(self) -> None:
+        """Compact instrument readout; must fit one line at 11 px mono."""
         parts: list[str] = []
         engine = self._engine
         if engine is not None:
             stats = engine.stats
-            parts.append(f"updates={stats.n_updates}")
-            parts.append(f"engine_dropped={stats.dropped_results}")
-            parts.append(f"engine_queue={engine.pending_results}")
+            parts.append(f"upd={stats.n_updates}")
+            parts.append(f"eng_drop={stats.dropped_results}")
+            parts.append(f"q={engine.pending_results}")
             parts.append(
-                f"scientific_mean={stats.mean_total_scientific_s * 1000:.0f}ms"
+                f"sci={stats.mean_total_scientific_s * 1000:.0f}ms"
             )
             if engine.state is not None:
-                parts.append(f"engine={engine.state.value}")
+                parts.append(f"eng={engine.state.value}")
         bridge = self._bridge
         if bridge is not None:
-            parts.append(f"rendered={bridge.n_pumped}")
-            parts.append(f"bridge_dropped={bridge.dropped_count}")
-            parts.append(f"drained={bridge.drained_count}")
-            parts.append(f"pending={bridge.pending_count}")
+            parts.append(f"ren={bridge.n_pumped}")
+            parts.append(f"b_drop={bridge.dropped_count}")
+            parts.append(f"drain={bridge.drained_count}")
+            parts.append(f"pend={bridge.pending_count}")
         viewer = self._viewer
         if viewer is not None:
             parts.append(
-                f"render_mean={viewer.stats.mean_update_s * 1000:.0f}ms"
+                f"ren_mean={viewer.stats.mean_update_s * 1000:.0f}ms"
             )
             parts.append(
-                f"in_place={viewer.in_place_updates}"
-                f"/full={viewer.full_updates}"
+                f"inpl={viewer.in_place_updates}/{viewer.full_updates}"
             )
-        parts.append(f"eeg_chunks={self._eeg_slot.n_offered}")
+        parts.append(f"chunk={self._eeg_slot.n_offered}")
         self.diagnostics_label.setText(
             " · ".join(parts) if parts else "idle"
         )
