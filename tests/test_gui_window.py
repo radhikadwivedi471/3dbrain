@@ -655,10 +655,11 @@ class TestEegPlotWidget:
 
         plot = EegPlotWidget()
         plot.configure(TEST_CH_NAMES, 500.0)
-        # evenly spaced subset of 16 channels: indices [0,2,4,6,9,11,13,15]
+        # first page: the first MAX_PLOT_CHANNELS (8) channels, contiguous
         assert plot.channel_labels == (
-            "Fp1", "F3", "C3", "P3", "O2", "Cz", "F8", "T8",
+            "Fp1", "Fp2", "F3", "F4", "C3", "C4", "P3", "P4",
         )
+        assert plot.page_label == "1-8/16"
 
         ok = plot.push(make_probe_eeg())
         assert ok
@@ -691,6 +692,90 @@ class TestEegPlotWidget:
         assert len(plot.channel_labels) == 4
         assert plot.n_pushed == 0
         assert plot.n_points == 0
+
+    def test_channel_paging_is_display_only(self, qapp):
+        from brain_sloreta.gui.widgets import EegPlotWidget
+
+        plot = EegPlotWidget()
+        plot.configure(TEST_CH_NAMES, 500.0)
+        assert plot.all_channel_names == TEST_CH_NAMES
+        assert plot.n_pages == 2
+        assert plot.page_index == 0
+        assert plot.has_prev_page is False
+        assert plot.has_next_page is True
+
+        assert plot.prev_page() is False  # clamped at the first page
+        assert plot.next_page() is True
+        assert plot.page_index == 1
+        assert plot.page_label == "9-16/16"
+        assert plot.display_channels == tuple(TEST_CH_NAMES[8:])
+        assert plot.has_prev_page is True
+        assert plot.has_next_page is False
+        assert plot.next_page() is False  # clamped at the last page
+
+        # every configured channel stays recognized, whatever page is drawn
+        assert plot.push(make_probe_eeg()) is True
+        assert plot.n_pushed == 1
+        assert plot.n_points > 0
+
+        # a page change resets only the visible ring, not the push counters
+        assert plot.set_page(0) is True
+        assert plot.page_label == "1-8/16"
+        assert plot.n_points == 0
+        assert plot.n_pushed == 1
+
+        # a short list never has overlapping pages
+        plot.configure(TEST_CH_NAMES[:12], 500.0)
+        assert plot.n_pages == 2
+        assert plot.set_page(1) is True
+        assert plot.page_label == "9-12/12"
+        assert plot.display_channels == tuple(TEST_CH_NAMES[8:12])
+
+        plot.configure(TEST_CH_NAMES[:4], 500.0)
+        assert plot.n_pages == 1
+        assert plot.page_label == "1-4/4"
+        assert plot.has_prev_page is False
+        assert plot.has_next_page is False
+
+    def test_empty_configure_has_one_empty_page(self, qapp):
+        from brain_sloreta.gui.widgets import EegPlotWidget
+
+        plot = EegPlotWidget()
+        plot.configure((), 500.0)
+        assert plot.n_pages == 1
+        assert plot.page_label == "0/0"
+        assert plot.has_prev_page is False
+        assert plot.has_next_page is False
+        assert plot.push(make_probe_eeg()) is False
+
+    def test_pager_switches_drive_the_eeg_header(
+        self, qapp, offscreen_viz_config
+    ):
+        window = MainWindow(viz_config=offscreen_viz_config)
+        try:
+            assert window.eeg_header_readout.text() == "AWAITING STREAM"
+            assert window.eeg_page_prev.isEnabled() is False
+            assert window.eeg_page_next.isEnabled() is False
+
+            window.eeg_plot.configure(TEST_CH_NAMES, 500.0)
+            window._eeg_header_idle = False  # noqa: SLF001 - as _connect does
+            window._sync_pager()  # noqa: SLF001
+            assert window.eeg_header_readout.text() == "CH 1-8/16 · 2p · 500 Hz"
+            assert window.eeg_page_prev.isEnabled() is False
+            assert window.eeg_page_next.isEnabled() is True
+
+            window.eeg_page_next.click()
+            assert window.eeg_header_readout.text() == "CH 9-16/16 · 2p · 500 Hz"
+            assert window.eeg_page_prev.isEnabled() is True
+            assert window.eeg_page_next.isEnabled() is False
+            assert window.eeg_plot.page_index == 1
+
+            window.eeg_page_prev.click()
+            assert window.eeg_plot.page_index == 0
+            assert window.eeg_header_readout.text() == "CH 1-8/16 · 2p · 500 Hz"
+        finally:
+            window.shutdown()
+            window.close()
 
 
 class TestLatestEegSlot:

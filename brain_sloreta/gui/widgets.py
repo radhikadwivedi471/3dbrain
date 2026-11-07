@@ -232,6 +232,26 @@ QPushButton#ghost:disabled {
     background-color: transparent;
     border-color: transparent;
 }
+QPushButton#pager {
+    background-color: transparent;
+    border: 1px solid #232a34;
+    color: #7d8a99;
+    padding: 0 5px;
+    font-weight: 600;
+    font-size: 11px;
+    min-width: 22px;
+    max-height: 16px;
+}
+QPushButton#pager:hover {
+    background-color: #161c25;
+    border-color: #2b3542;
+    color: #d7dee7;
+}
+QPushButton#pager:disabled {
+    color: #3d4653;
+    background-color: transparent;
+    border-color: #1a212b;
+}
 
 QGroupBox {
     background-color: #12161d;
@@ -697,7 +717,7 @@ class ModelPanel(QGroupBox):
 # Live EEG plot (QPainter; presentation only)
 # ---------------------------------------------------------------------------
 
-#: Channels drawn simultaneously (a readable subset of 32).
+#: Channels drawn simultaneously — the page size of the channel pager.
 MAX_PLOT_CHANNELS = 8
 
 #: Visible time window (seconds).
@@ -730,19 +750,21 @@ _PLOT_BG = "#0d1117"
 class EegPlotWidget(QWidget):
     """Scrolling multi-channel EEG trace (presentation view only).
 
-    ``configure`` records the displayed subset of channels; ``push``
-    appends one validated ``CommonEEG`` chunk into a bounded per-channel
-    ring (only the displayed subset is retained, at most
-    ``PLOT_WINDOW_S`` + 1 s of samples). Reading/plotting never mutates
-    the samples — the scientific engine consumes the very same objects
-    independently.
+    ``configure`` records every configured channel and selects page 0 of the
+    channel pager; ``push`` appends one validated ``CommonEEG`` chunk into a
+    bounded per-channel ring holding only the channels of the *current*
+    page (at most ``PLOT_WINDOW_S`` + 1 s of samples). Paging is a display
+    concern only — the scientific engine consumes the very same objects and
+    always sees every channel.
     """
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setMinimumHeight(180)
+        self._all_names: list[str] = []
         self._ch_names: list[str] = []
         self._subset: np.ndarray = np.zeros(0, dtype=np.int64)
+        self._page = 0
         self._sfreq = 500.0
         self._cap = 0
         self._ring: np.ndarray | None = None  # (k, cap)
@@ -777,25 +799,89 @@ class EegPlotWidget(QWidget):
         return tuple(self._ch_names)
 
     def configure(self, ch_names: Sequence[str], sfreq: float) -> None:
-        """(Re)establish the displayed channel subset and ring size."""
-        n = len(ch_names)
-        k = min(MAX_PLOT_CHANNELS, n)
-        if k <= 0:
-            self._subset = np.zeros(0, dtype=np.int64)
-        elif k == 1:
-            self._subset = np.zeros(1, dtype=np.int64)
-        else:
-            # evenly spaced subset so frontal/central/occipital all show
-            self._subset = np.round(
-                np.linspace(0, n - 1, k)
-            ).astype(np.int64)
-        self._ch_names = [str(ch_names[i]) for i in self._subset]
+        """(Re)establish the full channel list, current page and ring size."""
+        self._all_names = [str(ch) for ch in ch_names]
+        self._page = 0
         self._sfreq = max(float(sfreq), 1e-6)
         self._cap = int((PLOT_WINDOW_S + 1.0) * self._sfreq)
-        self._ring = np.zeros((self._ch_names.__len__(), self._cap))
-        self._total = 0
         self._n_pushed = 0
         self._ignored = 0
+        self._apply_page()
+
+    # -- channel pager (display only: never touches the science) -----------
+
+    @property
+    def all_channel_names(self) -> tuple[str, ...]:
+        """Every configured channel, across all pages."""
+        return tuple(self._all_names)
+
+    @property
+    def n_pages(self) -> int:
+        """Number of channel pages (always at least 1)."""
+        n = len(self._all_names)
+        return max(1, (n + MAX_PLOT_CHANNELS - 1) // MAX_PLOT_CHANNELS)
+
+    @property
+    def sfreq(self) -> float:
+        """Sampling rate last supplied to :meth:`configure`."""
+        return self._sfreq
+
+    @property
+    def page_index(self) -> int:
+        """Zero-based index of the page currently drawn."""
+        return self._page
+
+    @property
+    def page_label(self) -> str:
+        """``"1-8/32"`` — 1-based inclusive range of drawn channels."""
+        if not self._all_names:
+            return "0/0"
+        if self._subset.size == 0:
+            return f"0/{len(self._all_names)}"
+        lo = int(self._subset[0]) + 1
+        hi = int(self._subset[-1]) + 1
+        return f"{lo}-{hi}/{len(self._all_names)}"
+
+    @property
+    def has_prev_page(self) -> bool:
+        """Whether ``prev_page`` would move back a page."""
+        return self._page > 0
+
+    @property
+    def has_next_page(self) -> bool:
+        """Whether ``next_page`` would advance a page."""
+        return self._page + 1 < self.n_pages
+
+    def set_page(self, page: int) -> bool:
+        """Select a page (clamped); True when the drawn page changed."""
+        target = max(0, min(int(page), self.n_pages - 1))
+        if target == self._page:
+            return False
+        self._page = target
+        self._apply_page()
+        return True
+
+    def next_page(self) -> bool:
+        """Advance one page (clamped); True when the drawn page changed."""
+        return self.set_page(self._page + 1)
+
+    def prev_page(self) -> bool:
+        """Move back one page (clamped); True when the drawn page changed."""
+        return self.set_page(self._page - 1)
+
+    def _apply_page(self) -> None:
+        """Re-point the drawn subset at the current page and reset the ring."""
+        n = len(self._all_names)
+        self._page = max(0, min(self._page, max(self.n_pages - 1, 0)))
+        if n <= 0:
+            self._subset = np.zeros(0, dtype=np.int64)
+        else:
+            start = self._page * MAX_PLOT_CHANNELS
+            stop = min(start + MAX_PLOT_CHANNELS, n)
+            self._subset = np.arange(start, stop, dtype=np.int64)
+        self._ch_names = [self._all_names[int(i)] for i in self._subset]
+        self._ring = np.zeros((len(self._ch_names), self._cap))
+        self._total = 0
         self.update()
 
     def clear(self) -> None:

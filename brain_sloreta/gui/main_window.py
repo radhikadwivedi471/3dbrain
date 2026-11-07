@@ -24,6 +24,7 @@ realtime, drains the bridge, closes the viewer and joins all workers.
 from __future__ import annotations
 
 import time
+from collections.abc import Sequence
 from typing import Any, Callable
 
 from PySide6.QtCore import QTimer, Qt, Signal
@@ -250,8 +251,19 @@ class MainWindow(QMainWindow):
         eeg_box = QVBoxLayout(self.eeg_panel)
         eeg_box.setContentsMargins(0, 0, 0, 0)
         eeg_box.setSpacing(0)
+        self._eeg_header_idle = True
+        self.eeg_page_prev = QPushButton("◀")
+        self.eeg_page_prev.setObjectName("pager")
+        self.eeg_page_prev.setFixedHeight(16)
+        self.eeg_page_prev.setToolTip("Previous page of channels")
+        self.eeg_page_next = QPushButton("▶")
+        self.eeg_page_next.setObjectName("pager")
+        self.eeg_page_next.setFixedHeight(16)
+        self.eeg_page_next.setToolTip("Next page of channels")
         eeg_header, self.eeg_header_readout = _panel_header(
-            "EEG SIGNAL", "AWAITING STREAM"
+            "EEG SIGNAL",
+            "AWAITING STREAM",
+            trailing=(self.eeg_page_prev, self.eeg_page_next),
         )
         eeg_box.addWidget(eeg_header)
         self.eeg_plot = EegPlotWidget()
@@ -338,12 +350,15 @@ class MainWindow(QMainWindow):
         self.start_button.clicked.connect(self.start_acquisition)
         self.stop_button.clicked.connect(self.stop_acquisition)
         self.details_button.clicked.connect(self._toggle_details)
+        self.eeg_page_prev.clicked.connect(lambda: self._flip_eeg_page(-1))
+        self.eeg_page_next.clicked.connect(lambda: self._flip_eeg_page(+1))
 
         # single run tick: cortex pump + EEG presentation + diagnostics
         self._run_timer = QTimer(self)
         self._run_timer.setInterval(RUN_TICK_MS)
         self._run_timer.timeout.connect(self._on_run_tick)
         self._diag_tick = 0
+        self._sync_pager()
         self._update_footer()
 
     def _config_readout(self) -> str:
@@ -352,6 +367,32 @@ class MainWindow(QMainWindow):
         return (
             f"WINDOW {c.window_seconds:.1f} s · UPDATE {c.update_seconds:.2f} s"
             f" · {c.sampling_rate:.0f} Hz · {c.source_space} · {c.inverse_method}"
+        )
+
+    def _flip_eeg_page(self, delta: int) -> None:
+        """Move the EEG panel to the previous/next channel page."""
+        plot = self.eeg_plot
+        if delta > 0:
+            plot.next_page()
+        else:
+            plot.prev_page()
+        self._sync_pager()
+
+    def _sync_pager(self) -> None:
+        """Refresh the channel-pager switches and the EEG panel readout."""
+        plot = self.eeg_plot
+        self.eeg_page_prev.setEnabled(plot.has_prev_page)
+        self.eeg_page_next.setEnabled(plot.has_next_page)
+        self._refresh_eeg_header()
+
+    def _refresh_eeg_header(self) -> None:
+        """EEG panel readout: drawn channel page and sampling rate."""
+        plot = self.eeg_plot
+        if self._eeg_header_idle:
+            self.eeg_header_readout.setText("AWAITING STREAM")
+            return
+        self.eeg_header_readout.setText(
+            f"CH {plot.page_label} · {plot.n_pages}p · {plot.sfreq:g} Hz"
         )
 
     # ------------------------------------------------------------------
@@ -645,9 +686,6 @@ class MainWindow(QMainWindow):
             result.anatomy, result.sloreta, self._config
         )
         self.model_panel.set_status(status)
-        self.eeg_header_readout.setText(
-            f"{result.report.n_channels} CH · {result.report.sfreq:g} Hz"
-        )
         if status.n_sources:
             self.cortex_header_readout.setText(
                 f"{status.anatomy} · {status.source_space} · "
@@ -657,6 +695,8 @@ class MainWindow(QMainWindow):
         self.eeg_plot.configure(
             list(result.probe_eeg.ch_names), float(result.probe_eeg.sfreq)
         )
+        self._eeg_header_idle = False
+        self._sync_pager()
         self._go(
             AppState.READY,
             f"READY — {result.entry.name} "
@@ -823,7 +863,8 @@ class MainWindow(QMainWindow):
         self._connect_worker = None
         self._eeg_slot.clear()
         self._entry = None
-        self.eeg_header_readout.setText("AWAITING STREAM")
+        self._eeg_header_idle = True
+        self._sync_pager()
         self.cortex_header_readout.setText("fsaverage · oct6")
         self._update_footer()
 
@@ -974,8 +1015,15 @@ def _separator() -> QFrame:
     return line
 
 
-def _panel_header(title: str, readout: str) -> tuple[QFrame, QLabel]:
-    """Panel header bar: left title, right monospace readout label.
+def _panel_header(
+    title: str,
+    readout: str,
+    trailing: QWidget | Sequence[QWidget] | None = None,
+) -> tuple[QFrame, QLabel]:
+    """Panel header bar: left title, optional controls, right readout.
+
+    ``trailing`` inserts one or more widgets (pager switches, toggles)
+    between the title and the readout label.
 
     Returns ``(frame, readout_label)`` so the caller can update the
     right-hand status text later.
@@ -984,13 +1032,17 @@ def _panel_header(title: str, readout: str) -> tuple[QFrame, QLabel]:
     frame.setObjectName("panelHeader")
     box = QHBoxLayout(frame)
     box.setContentsMargins(10, 5, 10, 5)
-    box.setSpacing(10)
+    box.setSpacing(6)
     label = QLabel(title)
     label.setObjectName("panelTitle")
     value = QLabel(readout)
     value.setObjectName("readout")
     value.setAlignment(Qt.AlignmentFlag.AlignRight)
     box.addWidget(label, stretch=1)
+    if trailing is not None:
+        for widget in (trailing if isinstance(trailing, Sequence) else (trailing,)):
+            box.addWidget(widget)
+        box.addSpacing(4)
     box.addWidget(value)
     frame.setFixedHeight(26)
     return frame, value
