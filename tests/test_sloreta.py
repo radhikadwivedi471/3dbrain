@@ -212,3 +212,56 @@ class TestSummarize:
         window = engine.estimate_window(planted_source["sensor_data"])
         summary = summarize_sources(window)
         assert {"max", "mean", "argmax_source"} <= set(summary)
+
+
+class TestPreparedInverse:
+    """The operator is derived once — and that must change no numbers.
+
+    ``apply_inverse(prepared=False)`` (MNE's default) re-runs
+    ``prepare_inverse_operator`` for every window: covariance rescaling,
+    regularized inverse, SSP projector, whitener and the Python-loop
+    sLORETA ``noisenorm``. Preparing once and passing ``prepared=True`` is
+    sanctioned by MNE and must be byte-identical output, because ``nave``,
+    ``lambda2`` and ``method`` are constant across windows.
+    """
+
+    def test_operator_prepared_once(self, engine: SloretaEngine) -> None:
+        assert engine.prepared is True
+
+    def test_output_matches_per_window_preparation(
+        self,
+        engine: SloretaEngine,
+        planted_source: dict,
+        forward_cache_config: ScientificConfig,
+    ) -> None:
+        from mne import EvokedArray
+        from mne.minimum_norm import apply_inverse
+
+        window = planted_source["sensor_data"]
+        prepared = engine.estimate_window(window, t0=0.0)
+
+        # same operator, same Evoked: only the prepared flag differs
+        evoked = EvokedArray(window, engine._info, tmin=0.0, nave=1)
+        if evoked.proj is False and len(evoked.info["projs"]) > 0:
+            evoked.apply_proj()
+        reference = apply_inverse(
+            evoked,
+            engine._inverse_operator,
+            lambda2=forward_cache_config.lambda2,
+            method=forward_cache_config.inverse_method,
+            pick_ori=None,
+            prepared=False,
+        )
+        assert np.array_equal(prepared.data, np.asarray(reference.data))
+        assert len(prepared.vertices) == len(reference.vertices)
+        for got, want in zip(prepared.vertices, reference.vertices, strict=True):
+            assert np.array_equal(np.asarray(got), np.asarray(want))
+
+    def test_repeated_windows_are_deterministic(
+        self, engine: SloretaEngine, planted_source: dict
+    ) -> None:
+        window = planted_source["sensor_data"]
+        first = engine.estimate_window(window, t0=0.0)
+        again = engine.estimate_window(window, t0=0.0)
+        assert np.array_equal(first.data, again.data)
+

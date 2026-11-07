@@ -11,7 +11,7 @@ from dataclasses import dataclass
 import mne
 import numpy as np
 from mne import Evoked, EvokedArray
-from mne.minimum_norm import apply_inverse
+from mne.minimum_norm import apply_inverse, prepare_inverse_operator
 from numpy.typing import NDArray
 
 from brain_sloreta.config import ScientificConfig, default_config
@@ -58,6 +58,18 @@ class SloretaEngine:
         Prepared inverse operator (from ``model.prepare_inverse``).
     config
         Scientific configuration (method, regularization).
+
+    Notes
+    -----
+    The inverse operator is derived **once** at construction with the exact
+    arguments :func:`mne.minimum_norm.apply_inverse` would pass itself, and
+    every window then runs with ``prepared=True``. MNE's default
+    (``prepared=False``) re-runs that derivation for every estimate —
+    rescaling the noise covariance, rebuilding the regularized inverse,
+    projector and whitener, and for sLORETA recomputing ``noisenorm``
+    through a Python loop over every candidate source. ``nave``, ``lambda2``
+    and ``method`` never change between windows, so the derived operator is
+    the same one; only the redundant work disappears.
     """
 
     def __init__(
@@ -70,6 +82,10 @@ class SloretaEngine:
         self._info: mne.Info = inverse_result.info  # type: ignore[attr-defined]
         self._method = config.inverse_method
         self._lambda2 = config.lambda2
+        #: ``nave`` for every window (see ``estimate_window``) — also the
+        #: ``nave`` the operator is prepared with, so they cannot drift apart.
+        self._nave = 1
+        self._prepared = self._prepare_inverse()
 
     @property
     def ch_names(self) -> tuple[str, ...]:
@@ -80,6 +96,47 @@ class SloretaEngine:
     def method(self) -> str:
         """Inverse method name."""
         return self._method
+
+    @property
+    def prepared(self) -> bool:
+        """True when the inverse operator was derived once for reuse.
+
+        ``False`` means MNE prepares it on every window (per-window fallback).
+        """
+        return self._prepared
+
+    def _prepare_inverse(self) -> bool:
+        """Derive the inverse operator once instead of on every window.
+
+        Returns True on success; any problem is logged and falls back to
+        MNE's per-window preparation rather than failing a run.
+        """
+        try:
+            prepared = prepare_inverse_operator(
+                self._inverse_operator,
+                nave=self._nave,
+                lambda2=self._lambda2,
+                method=self._method,
+                # both defaults are what apply_inverse() passes itself:
+                # method_params=None, copy="non-src"
+                method_params=None,
+                copy="non-src",
+            )
+        except Exception as exc:
+            logger.warning(
+                "Could not pre-prepare the inverse operator (%s); it will be "
+                "prepared on every window instead.",
+                exc,
+            )
+            return False
+        if "colorer" not in prepared:
+            logger.warning(
+                "Prepared inverse operator has no 'colorer'; it will be "
+                "prepared on every window instead."
+            )
+            return False
+        self._inverse_operator = prepared
+        return True
 
     def estimate_window(
         self,
@@ -112,7 +169,7 @@ class SloretaEngine:
         if not np.isfinite(data).all():
             raise SloretaError("EEG window contains non-finite values.")
 
-        evoked = EvokedArray(data, self._info, tmin=0.0, nave=1)
+        evoked = EvokedArray(data, self._info, tmin=0.0, nave=self._nave)
         if evoked.proj is False and len(evoked.info["projs"]) > 0:
             evoked.apply_proj()
         stc = self._apply(evoked)
@@ -136,6 +193,7 @@ class SloretaEngine:
                 lambda2=self._lambda2,
                 method=self._method,
                 pick_ori=None,
+                prepared=self._prepared,
             )
         except Exception as exc:
             raise SloretaError(f"sLORETA inverse application failed: {exc}") from exc
