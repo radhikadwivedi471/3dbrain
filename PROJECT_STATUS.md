@@ -474,6 +474,10 @@ checks passed (2026-11-04, log
 
 * `mne.datasets.fetch_fsaverage()` returns `subjects_dir / "fsaverage"`
   (since 1.8) → pass `.parent` as `subjects_dir` to model builders.
+  `fetch_fsaverage_subjects_dir()` prefers the bundled copy at
+  `<project>/data/mne/MNE-fsaverage-data` and only reaches that fetcher when
+  the copy is missing (the fetcher would write the `SUBJECTS_DIR` machine
+  config when it is unset; the bundled path leaves it untouched).
 * `ConductorModel` solved surfaces live in `bem["surfs"]`, keyed by FIFF ids.
 * Source spaces: `type == "surf"`, hemisphere via `id`
   (101/102); src coords in meters vs FreeSurfer surfaces in mm.

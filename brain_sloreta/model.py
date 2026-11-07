@@ -29,7 +29,7 @@ from mne.forward import Forward
 from mne.io.constants import FIFF
 from mne.source_space import SourceSpaces
 
-from brain_sloreta.config import ScientificConfig, default_config
+from brain_sloreta.config import PROJECT_ROOT, ScientificConfig, default_config
 from brain_sloreta.device import ElectrodeGeometry
 from brain_sloreta.logging_setup import get_logger
 
@@ -205,7 +205,10 @@ class AnatomyModel:
 def fetch_fsaverage_subjects_dir() -> Path:
     """Return the local FreeSurfer subjects directory containing fsaverage.
 
-    Fetches the MNE ``fsaverage`` dataset on first use (one-time network
+    The copy bundled with this project, at
+    ``<PROJECT_ROOT>/data/mne/MNE-fsaverage-data``, is preferred whenever it
+    is present (the normal case: fully offline). Only when it is absent does
+    the MNE ``fsaverage`` dataset get fetched on first use (one-time network
     access); afterwards the data is used offline.
 
     Notes
@@ -214,11 +217,27 @@ def fetch_fsaverage_subjects_dir() -> Path:
     ``.../fsaverage`` subject directory itself, while MNE model-building
     functions expect its **parent** as ``subjects_dir``.
 
+    The bundled copy is returned directly, so the MNE dataset fetcher --
+    which writes the ``SUBJECTS_DIR`` machine configuration when it is
+    currently unset -- is never reached and the environment is left
+    untouched.
+
     Raises
     ------
     ModelError
-        If the data cannot be located and no network fetch is possible.
+        If the bundled data is unusable and no network fetch is possible.
     """
+    bundled = PROJECT_ROOT / "data" / "mne" / "MNE-fsaverage-data"
+    fsaverage_dir = bundled / "fsaverage"
+    if (fsaverage_dir / "bem").is_dir():
+        logger.info("fsaverage subjects_dir: %s (bundled copy)", bundled)
+        return bundled
+    if bundled.is_dir():
+        logger.warning(
+            "Bundled fsaverage data looks incomplete (missing fsaverage/bem/): "
+            "%s -- falling back to the MNE dataset fetch.",
+            bundled,
+        )
     try:
         fsaverage_dir = Path(mne.datasets.fetch_fsaverage())
     except Exception as exc:  # network / dataset errors are all wrapped
@@ -232,7 +251,7 @@ def fetch_fsaverage_subjects_dir() -> Path:
         raise ModelError(
             f"fsaverage data looks incomplete (missing bem/): {fsaverage_dir}"
         )
-    logger.info("fsaverage subjects_dir: %s", subjects_dir)
+    logger.info("fsaverage subjects_dir: %s (MNE dataset)", subjects_dir)
     return subjects_dir
 
 
