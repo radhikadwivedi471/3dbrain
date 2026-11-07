@@ -195,7 +195,8 @@ class MainWindow(QMainWindow):
         card_layout.setContentsMargins(0, 0, 0, 0)
         card_layout.setSpacing(0)
 
-        # header strip: identity left, locked configuration readout right
+        # header strip: identity only (locked configuration lives in the
+        # panel headers and the details drawer, never duplicated here)
         header = QFrame()
         header.setObjectName("headerStrip")
         header_box = QHBoxLayout(header)
@@ -207,10 +208,6 @@ class MainWindow(QMainWindow):
         subtitle = QLabel("REAL-TIME EEG SOURCE LOCALIZATION")
         subtitle.setObjectName("dimLabel")
         header_box.addWidget(subtitle, stretch=1)
-        self.header_readout = QLabel(self._config_readout())
-        self.header_readout.setObjectName("readout")
-        self.header_readout.setAlignment(Qt.AlignmentFlag.AlignRight)
-        header_box.addWidget(self.header_readout)
         card_layout.addWidget(header)
 
         body = QVBoxLayout()
@@ -292,9 +289,6 @@ class MainWindow(QMainWindow):
         actions = QHBoxLayout()
         actions.setSpacing(10)
         actions.addStretch(1)
-        transport = QLabel("TRANSPORT")
-        transport.setObjectName("dimLabel")
-        actions.addWidget(transport)
         self.start_button = QPushButton("START")
         self.start_button.setObjectName("pillGreen")
         self.stop_button = QPushButton("STOP")
@@ -314,14 +308,10 @@ class MainWindow(QMainWindow):
         self.footer_device = QLabel("Device: —")
         self.footer_device.setObjectName("footer")
         self.footer_device.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.footer_rate = QLabel("—")
-        self.footer_rate.setObjectName("footer")
-        self.footer_rate.setAlignment(Qt.AlignmentFlag.AlignRight)
         self.details_button = QPushButton("DETAILS")
         self.details_button.setObjectName("ghost")
         footer.addWidget(self.footer_model, stretch=1)
-        footer.addWidget(self.footer_device, stretch=1)
-        footer.addWidget(self.footer_rate, stretch=1)
+        footer.addWidget(self.footer_device, stretch=2)
         footer.addWidget(self.details_button)
         body.addLayout(footer)
 
@@ -360,14 +350,6 @@ class MainWindow(QMainWindow):
         self._diag_tick = 0
         self._sync_pager()
         self._update_footer()
-
-    def _config_readout(self) -> str:
-        """Locked scientific configuration as a compact instrument readout."""
-        c = self._config
-        return (
-            f"WINDOW {c.window_seconds:.1f} s · UPDATE {c.update_seconds:.2f} s"
-            f" · {c.sampling_rate:.0f} Hz · {c.source_space} · {c.inverse_method}"
-        )
 
     def _flip_eeg_page(self, delta: int) -> None:
         """Move the EEG panel to the previous/next channel page."""
@@ -527,7 +509,7 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
 
     def _update_footer(self) -> None:
-        """Refresh the compact footer (Model / Device / rate) from state."""
+        """Refresh the compact footer (Model / Device) from state."""
         forward = self.model_panel.texts().get("forward", "-")
         if forward.startswith("READY"):
             model_word = "Ready"
@@ -541,10 +523,8 @@ class MainWindow(QMainWindow):
             self.footer_device.setText(
                 f"Device: {result.entry.name} · {result.report.n_channels} ch"
             )
-            self.footer_rate.setText(f"{result.report.sfreq:g} Hz")
         else:
             self.footer_device.setText("Device: —")
-            self.footer_rate.setText("— Hz")
 
     def _toggle_details(self) -> None:
         """Show/hide the Device/Model detail drawer."""
