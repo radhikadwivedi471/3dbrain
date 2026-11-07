@@ -23,6 +23,7 @@ realtime, drains the bridge, closes the viewer and joins all workers.
 
 from __future__ import annotations
 
+import dataclasses
 import time
 from collections.abc import Sequence
 from typing import Any, Callable
@@ -30,6 +31,7 @@ from typing import Any, Callable
 from PySide6.QtCore import QTimer, Qt, Signal
 from PySide6.QtWidgets import (
     QApplication,
+    QButtonGroup,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -128,13 +130,19 @@ class MainWindow(QMainWindow):
         self._config = config or default_config()
         self._viz_config = viz_config or VisualizationConfig(
             subject="fsaverage",
-            surf="inflated",
+            surf="pial",
             hemi="both",
             colormap="hot",
             smoothing_steps=5,
             reduction="rms",
             offscreen=False,
-            views="lateral",
+            views="dorsal",
+            colorbar=True,
+            transparent=True,
+            # latched on the first estimate: a stable scale with visible
+            # gradation, instead of a per-frame min/max that flattens the
+            # whole cortex into one colour
+            clim={"kind": "percentile", "percentiles": [10.0, 60.0, 99.5]},
         )
         self._engine_factory = engine_factory or _default_engine_factory
         self._connect_factory = connect_factory or ConnectWorker
@@ -273,8 +281,31 @@ class MainWindow(QMainWindow):
         cortex_box = QVBoxLayout(self.cortex_panel)
         cortex_box.setContentsMargins(0, 0, 0, 0)
         cortex_box.setSpacing(0)
+        self.view_top_button = QPushButton("TOP")
+        self.view_top_button.setObjectName("pager")
+        self.view_top_button.setCheckable(True)
+        self.view_top_button.setFixedHeight(16)
+        self.view_top_button.setToolTip("Camera from above (dorsal)")
+        self.view_side_button = QPushButton("SIDE")
+        self.view_side_button.setObjectName("pager")
+        self.view_side_button.setCheckable(True)
+        self.view_side_button.setFixedHeight(16)
+        self.view_side_button.setToolTip("Camera from the side (lateral)")
+        self._view_group = QButtonGroup(self)
+        self._view_group.setExclusive(True)
+        self._view_group.addButton(self.view_top_button)
+        self._view_group.addButton(self.view_side_button)
+        start_view = self._viz_config.views
+        if not isinstance(start_view, str):
+            start_view = str(start_view[0]) if len(start_view) else "dorsal"
+        if start_view == "lateral":
+            self.view_side_button.setChecked(True)
+        else:
+            self.view_top_button.setChecked(True)
         cortex_header, self.cortex_header_readout = _panel_header(
-            "SOURCE ESTIMATE · sLORETA", "fsaverage · oct6"
+            "SOURCE ESTIMATE · sLORETA",
+            "fsaverage · oct6",
+            trailing=(self.view_top_button, self.view_side_button),
         )
         cortex_box.addWidget(cortex_header)
         self.cortex_host = CortexHost()
@@ -342,6 +373,12 @@ class MainWindow(QMainWindow):
         self.details_button.clicked.connect(self._toggle_details)
         self.eeg_page_prev.clicked.connect(lambda: self._flip_eeg_page(-1))
         self.eeg_page_next.clicked.connect(lambda: self._flip_eeg_page(+1))
+        self.view_top_button.clicked.connect(
+            lambda: self._set_cortex_view("dorsal")
+        )
+        self.view_side_button.clicked.connect(
+            lambda: self._set_cortex_view("lateral")
+        )
 
         # single run tick: cortex pump + EEG presentation + diagnostics
         self._run_timer = QTimer(self)
@@ -376,6 +413,17 @@ class MainWindow(QMainWindow):
         self.eeg_header_readout.setText(
             f"CH {plot.page_label} · {plot.n_pages}p · {plot.sfreq:g} Hz"
         )
+
+    def _set_cortex_view(self, view: str) -> None:
+        """Switch the cortex camera (presentation only; no data changes)."""
+        self._viz_config = dataclasses.replace(self._viz_config, views=view)
+        viewer = self._viewer
+        if viewer is None:
+            return  # nothing rendered yet; the config applies at construction
+        try:
+            viewer.show_view(view)
+        except Exception as exc:  # noqa: BLE001 - a camera failure is not fatal
+            logger.warning("Camera switch to '%s' failed: %s", view, exc)
 
     # ------------------------------------------------------------------
     # State plumbing

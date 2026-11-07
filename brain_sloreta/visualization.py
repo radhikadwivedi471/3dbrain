@@ -85,9 +85,101 @@ SUPPORTED_SURFACES: frozenset[str] = frozenset({"inflated", "white", "pial"})
 #: Supported hemisphere display layouts.
 SUPPORTED_HEMIS: frozenset[str] = frozenset({"both", "lh", "rh", "split"})
 
+#: Supported camera views (MNE ``Brain`` builtin named perspectives).
+SUPPORTED_VIEWS: frozenset[str] = frozenset({
+    "auto", "lateral", "medial", "rostral", "caudal", "dorsal", "ventral",
+    "frontal", "parietal", "axial", "sagittal", "coronal",
+})
+
 
 class VisualizationError(RuntimeError):
     """Raised when cortical visualization fails or inputs violate contracts."""
+
+
+@dataclass(frozen=True)
+class ClimSpec:
+    """Normalized ``VisualizationConfig.clim`` entry.
+
+    Attributes
+    ----------
+    kind
+        ``"value"`` for absolute limits, ``"percentile"`` for limits derived
+        from the data distribution.
+    values
+        Three numbers: low / middle / high. Percentiles are in ``[0, 100]``.
+    """
+
+    kind: str
+    values: tuple[float, float, float]
+
+
+def parse_clim(clim: dict[str, Any] | str | None) -> ClimSpec | None:
+    """Validate and normalize a colormap-limit specification.
+
+    Returns ``None`` when ``clim`` is unset (the viewer then re-derives
+    limits from every frame). Anything malformed raises instead of being
+    silently ignored, so a typo cannot quietly disable the colour contract.
+    """
+    if clim is None:
+        return None
+    if isinstance(clim, str):
+        raise VisualizationError(
+            f"Unsupported clim shorthand {clim!r}; pass "
+            "dict(kind='value', lims=[...]) or "
+            "dict(kind='percentile', percentiles=[...])."
+        )
+    if not isinstance(clim, dict):
+        raise VisualizationError(
+            f"clim must be a dict or None, got {type(clim).__name__}."
+        )
+    kind = clim.get("kind")
+    if kind == "value":
+        key = "lims"
+    elif kind == "percentile":
+        key = "percentiles"
+    else:
+        raise VisualizationError(
+            f"Unsupported clim kind {kind!r}; expected 'value' or 'percentile'."
+        )
+    raw = clim.get(key)
+    if not isinstance(raw, (list, tuple)) or len(raw) != 3:
+        raise VisualizationError(
+            f"clim['{key}'] must be a sequence of 3 numbers, got {raw!r}."
+        )
+    try:
+        values = tuple(float(v) for v in raw)
+    except (TypeError, ValueError) as exc:
+        raise VisualizationError(
+            f"clim['{key}'] must hold numbers, got {raw!r}."
+        ) from exc
+    if not all(np.isfinite(values)):
+        raise VisualizationError(f"clim['{key}'] must be finite, got {values}.")
+    if kind == "value":
+        if not values[0] <= values[1] <= values[2]:
+            raise VisualizationError(
+                f"clim['lims'] must be non-decreasing, got {values}."
+            )
+    elif not 0.0 <= values[0] < values[1] < values[2] <= 100.0:
+        raise VisualizationError(
+            f"clim['percentiles'] must satisfy 0 <= lo < mid < hi <= 100, "
+            f"got {values}."
+        )
+    return ClimSpec(kind=kind, values=values)
+
+
+def _percentile_limits(
+    values: NDArray[np.floating], percentiles: tuple[float, float, float]
+) -> tuple[float, float, float]:
+    """Strictly increasing low/mid/high limits from data percentiles.
+
+    A degenerate window (no spread at all) is widened around its middle so
+    the colour scale stays well-formed instead of collapsing.
+    """
+    fmin, fmid, fmax = (float(v) for v in np.percentile(values, percentiles))
+    if not fmin < fmid < fmax:
+        span = max(1.0, abs(fmid) * 0.5)
+        fmin, fmid, fmax = fmid - span, fmid, fmid + span
+    return fmin, fmid, fmax
 
 
 class ViewerState(str, Enum):
@@ -120,11 +212,20 @@ class VisualizationConfig:
         How a 2D ``(8196, n_times)`` window is collapsed to ``(8196,)``:
         ``"rms"`` (default), ``"mean"``, ``"peak"`` or ``"latest"``.
     clim
-        Optional colormap limits, e.g. ``dict(kind="value", lims=[0, 1, 2])``.
+        Optional colormap limits. Either MNE-style absolute limits,
+        ``dict(kind="value", lims=[lo, mid, hi])``, or **latched**
+        percentiles, ``dict(kind="percentile", percentiles=[lo, mid, hi])``.
+        Percentile limits are computed once from the first displayed
+        estimate and reused for every later frame, so the colour scale stays
+        stable across updates instead of being re-derived from each frame's
+        min/max.
     views
-        Initial camera view(s) (``"lateral"``, ``"medial"``, ``"auto"``, ...).
+        Initial camera view(s) (``"lateral"``, ``"dorsal"``, ``"auto"``, ...).
     colorbar
         Whether MNE draws its integrated colorbar.
+    transparent
+        Whether values below ``fmin`` render transparent (the cortical
+        surface shows through) instead of the colormap's first colour.
     offscreen
         Render without showing a window (headless tests).
     subjects_dir
@@ -140,6 +241,7 @@ class VisualizationConfig:
     clim: dict[str, Any] | str | None = None
     views: str | Sequence[str] = "lateral"
     colorbar: bool = False
+    transparent: bool = False
     offscreen: bool = False
     subjects_dir: Path | str | None = None
 
@@ -159,6 +261,18 @@ class VisualizationConfig:
                 f"Unsupported reduction '{self.reduction}'; must be one of "
                 f"{sorted(SUPPORTED_REDUCTIONS)}."
             )
+        views = (
+            (self.views,) if isinstance(self.views, str) else tuple(self.views)
+        )
+        if not views:
+            raise VisualizationError("views must name at least one camera view.")
+        for view in views:
+            if view not in SUPPORTED_VIEWS:
+                raise VisualizationError(
+                    f"Unsupported camera view '{view}'; must be one of "
+                    f"{sorted(SUPPORTED_VIEWS)}."
+                )
+        parse_clim(self.clim)  # fail loudly on a malformed colour contract
         if self.smoothing_steps < 0:
             raise VisualizationError(
                 f"smoothing_steps must be non-negative, got {self.smoothing_steps}."
@@ -397,6 +511,8 @@ class CortexViewer:
         self._in_place_ready = False
         self._n_full_updates = 0
         self._n_in_place_updates = 0
+        #: Percentile-derived limits, latched on the first displayed frame.
+        self._latched_clim: tuple[float, float, float] | None = None
 
         self._init_brain()
 
@@ -492,11 +608,52 @@ class CortexViewer:
         return self._n_full_updates
 
     @property
+    def latched_clim(self) -> tuple[float, float, float] | None:
+        """Percentile-derived limits locked in on the first displayed frame.
+
+        ``None`` until the first estimate arrives, and ``None`` for the whole
+        session when ``clim`` is unset or uses ``kind="value"``.
+        """
+        return self._latched_clim
+
+    @property
     def hemispheres(self) -> tuple[str, ...]:
         """Hemispheres displayed by the persistent viewer."""
         if self._config.hemi in ("both", "split"):
             return ("lh", "rh")
         return (self._config.hemi,)
+
+    # -- camera -------------------------------------------------------------
+
+    def show_view(self, view: str) -> None:
+        """Orient the camera to a named MNE perspective (``"dorsal"`` ...).
+
+        Presentation only: geometry, data and colour limits are untouched.
+        Must run on the thread that created the viewer.
+        """
+        if view not in SUPPORTED_VIEWS:
+            raise VisualizationError(
+                f"Unsupported camera view '{view}'; must be one of "
+                f"{sorted(SUPPORTED_VIEWS)}."
+            )
+        if threading.get_ident() != self._render_thread:
+            raise VisualizationError(
+                "CortexViewer.show_view() must run on the thread that created "
+                "the viewer (the GUI/rendering thread)."
+            )
+        brain = self._brain
+        if brain is None:
+            raise VisualizationError("Cortex viewer is not initialized.")
+        try:
+            with self._render_lock:
+                brain.show_view(view)
+                self._refresh_render()
+        except VisualizationError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - MNE/pyvista view errors
+            raise VisualizationError(
+                f"Failed to switch camera to '{view}': {exc}"
+            ) from exc
 
     # -- update ------------------------------------------------------------
 
@@ -640,17 +797,28 @@ class CortexViewer:
             raise VisualizationError("Reduced source activity is non-finite.")
 
         fmin = fmid = fmax = None
-        clim = self._config.clim
-        if isinstance(clim, dict):
-            lims = clim.get("lims")
-            if lims and len(lims) == 3 and clim.get("kind") == "value":
-                fmin, fmid, fmax = (float(lims[0]), float(lims[1]), float(lims[2]))
+        spec = parse_clim(self._config.clim)
+        if spec is not None:
+            if spec.kind == "value":
+                fmin, fmid, fmax = spec.values
+            elif self._latched_clim is None:
+                # Percentile limits are locked in on the first displayed
+                # frame: later frames reuse them instead of re-deriving a
+                # scale from their own min/max, which for heavy-tailed
+                # sLORETA maps collapses the cortex into a single colour.
+                self._latched_clim = _percentile_limits(
+                    np.concatenate((lh_data, rh_data)), spec.values
+                )
+                fmin, fmid, fmax = self._latched_clim
+            else:
+                fmin, fmid, fmax = self._latched_clim
 
-        data_min = float(min(lh_data.min(), rh_data.min()))
-        data_max = float(max(lh_data.max(), rh_data.max()))
-        if fmin is None and abs(data_max - data_min) < 1e-12:
-            span = max(1.0, abs(data_min) * 0.5)
-            fmin, fmid, fmax = data_min - span, data_min, data_min + span
+        if fmin is None:
+            data_min = float(min(lh_data.min(), rh_data.min()))
+            data_max = float(max(lh_data.max(), rh_data.max()))
+            if abs(data_max - data_min) < 1e-12:
+                span = max(1.0, abs(data_min) * 0.5)
+                fmin, fmid, fmax = data_min - span, data_min, data_min + span
 
         if self._can_update_in_place():
             try:
@@ -705,6 +873,7 @@ class CortexViewer:
                 smoothing_steps=self._config.smoothing_steps,
                 colorbar=self._config.colorbar,
                 colormap=self._config.colormap,
+                transparent=self._config.transparent,
                 fmin=fmin,
                 fmid=fmid,
                 fmax=fmax,
@@ -996,6 +1165,13 @@ class RealtimeCortexBridge:
             self._pending_perf = now
         if replaced:
             self._viewer.note_dropped()
+
+    def set_view(self, view: str) -> None:
+        """Orient the persistent viewer's camera (GUI/render thread only).
+
+        Presentation only: no estimate, colour limit or statistic changes.
+        """
+        self._viewer.show_view(view)
 
     def pump(self) -> VisualizationTimings | None:
         """Render the newest pending estimate on the calling (GUI) thread.

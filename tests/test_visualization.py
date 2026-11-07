@@ -36,12 +36,15 @@ from brain_sloreta.sloreta import SourceWindow
 from brain_sloreta.visualization import (
     HEMI_SOURCES,
     TOTAL_SOURCES,
+    ClimSpec,
     CortexViewer,
     RealtimeCortexBridge,
     ViewerState,
     VisualizationConfig,
     VisualizationError,
     VisualizationTimings,
+    _percentile_limits,
+    parse_clim,
     reduce_source_window,
     resolve_local_subjects_dir,
     resolve_source_spaces,
@@ -575,3 +578,195 @@ class TestRealtimeBridge:
         bridge.close()
         assert bridge.pending_count == 0
         assert viewer.is_closed
+
+
+# ---------------------------------------------------------------------------
+# Colour contract: latched percentile limits, transparency, colourbar
+# ---------------------------------------------------------------------------
+
+
+def _percentile_viewer_config(**overrides) -> VisualizationConfig:
+    options = dict(
+        subject="fsaverage",
+        surf="pial",
+        hemi="both",
+        colormap="hot",
+        smoothing_steps=3,
+        reduction="rms",
+        offscreen=True,
+        views="dorsal",
+        colorbar=True,
+        transparent=True,
+        clim={"kind": "percentile", "percentiles": [10.0, 60.0, 99.5]},
+    )
+    options.update(overrides)
+    return VisualizationConfig(**options)
+
+
+class TestClimContract:
+    def test_parse_clim_value(self):
+        assert parse_clim({"kind": "value", "lims": [0.0, 1.0, 2.0]}) == ClimSpec(
+            kind="value", values=(0.0, 1.0, 2.0)
+        )
+
+    def test_parse_clim_percentile(self):
+        assert parse_clim(
+            {"kind": "percentile", "percentiles": [10, 60, 99.5]}
+        ) == ClimSpec(kind="percentile", values=(10.0, 60.0, 99.5))
+
+    def test_parse_clim_unset(self):
+        assert parse_clim(None) is None
+
+    @pytest.mark.parametrize(
+        "clim",
+        [
+            {"kind": "percentile"},
+            {"kind": "value", "lims": [1.0, 2.0]},
+            {"kind": "peak", "lims": [0.0, 1.0, 2.0]},
+            {"kind": "value", "lims": [2.0, 1.0, 0.0]},
+            {"kind": "percentile", "percentiles": [10.0, 10.0, 99.5]},
+            {"kind": "percentile", "percentiles": [110.0, 120.0, 130.0]},
+            {"kind": "value", "lims": [0.0, 1.0, float("inf")]},
+            {"kind": "value", "lims": [0.0, 1.0, "x"]},
+            "percentile",
+            42,
+        ],
+    )
+    def test_parse_clim_rejects_malformed(self, clim):
+        with pytest.raises(VisualizationError):
+            parse_clim(clim)
+
+    def test_config_validates_views(self):
+        with pytest.raises(VisualizationError, match="camera view"):
+            VisualizationConfig(views="sideways")
+        assert VisualizationConfig(views="dorsal").views == "dorsal"
+        assert tuple(VisualizationConfig(views=["dorsal", "lateral"]).views) == (
+            "dorsal",
+            "lateral",
+        )
+
+    def test_config_rejects_malformed_clim(self):
+        with pytest.raises(VisualizationError, match="clim kind"):
+            VisualizationConfig(clim={"kind": "peak"})
+
+    def test_percentile_limits_widen_a_flat_window(self):
+        lo, mid, hi = _percentile_limits(
+            np.zeros(TOTAL_SOURCES), (10.0, 60.0, 99.5)
+        )
+        assert lo < mid < hi
+        assert np.isfinite([lo, mid, hi]).all()
+
+
+class TestPercentileLatching:
+    def test_limits_latch_on_the_first_frame(self, anatomy):
+        viewer = CortexViewer(
+            config=_percentile_viewer_config(), src=anatomy.src
+        )
+        try:
+            assert viewer.latched_clim is None
+
+            first = np.random.default_rng(7).uniform(0.0, 1.0, TOTAL_SOURCES)
+            viewer.update(first)
+            latched = viewer.latched_clim
+            assert latched is not None
+            assert latched[0] < latched[1] < latched[2]
+
+            # the latched limits are exactly this frame's percentiles ...
+            expected = tuple(
+                float(v) for v in np.percentile(first, [10.0, 60.0, 99.5])
+            )
+            assert latched == expected
+            # ... and they are what the render actually uses
+            brain_data = viewer.brain._data
+            assert brain_data["fmin"] == latched[0]
+            assert brain_data["fmid"] == latched[1]
+            assert brain_data["fmax"] == latched[2]
+        finally:
+            viewer.close()
+
+    def test_later_frames_cannot_move_the_scale(self, anatomy):
+        viewer = CortexViewer(
+            config=_percentile_viewer_config(), src=anatomy.src
+        )
+        try:
+            viewer.update(np.random.default_rng(7).uniform(0.0, 1.0, TOTAL_SOURCES))
+            latched = viewer.latched_clim
+            assert latched is not None
+
+            # a frame whose magnitudes are six orders of magnitude apart
+            viewer.update(np.random.default_rng(8).uniform(1e6, 2e6, TOTAL_SOURCES))
+            assert viewer.latched_clim == latched
+            assert viewer.brain._data["fmin"] == latched[0]
+            assert viewer.brain._data["fmax"] == latched[2]
+
+            # the next frame goes through the in-place path, not a rebuild
+            viewer.update(np.random.default_rng(9).uniform(0.0, 1.0, TOTAL_SOURCES))
+            assert viewer.in_place_updates >= 1
+            assert viewer.latched_clim == latched
+        finally:
+            viewer.close()
+
+    def test_gui_defaults_reach_the_renderer(self, anatomy):
+        """pial + colorbar + transparency + latched limits survive add_data."""
+        from mne.surface import read_surface
+
+        viewer = CortexViewer(
+            config=_percentile_viewer_config(), src=anatomy.src
+        )
+        try:
+            viewer.update(np.linspace(0.0, 1.0, TOTAL_SOURCES))
+            assert viewer.config.surf == "pial"
+
+            # the rendered mesh really is the folded pial surface, not the
+            # balloon-like inflated one we used before
+            rendered = np.asarray(viewer.brain._layered_meshes["lh"]._vertices)
+            surf_dir = viewer.subjects_dir / "fsaverage" / "surf"
+            pial, _ = read_surface(str(surf_dir / "lh.pial"))
+            inflated, _ = read_surface(str(surf_dir / "lh.inflated"))
+            assert np.array_equal(rendered, pial)
+            assert not np.allclose(rendered, inflated, atol=1e-3)
+
+            assert viewer.brain._data["transparent"] is True
+            assert viewer.brain._scalar_bar is not None
+            assert viewer.latched_clim is not None
+        finally:
+            viewer.close()
+
+    def test_without_clim_limits_still_come_from_each_frame(self, viewer):
+        """The unset-clim default (per-frame limits) is unchanged."""
+        viewer.update(np.linspace(0.0, 1.0, TOTAL_SOURCES))
+        assert viewer.latched_clim is None
+        assert viewer.brain._data["transparent"] is False
+
+
+class TestCamera:
+    def test_named_view_switch(self, viewer):
+        viewer.show_view("lateral")
+        viewer.show_view("dorsal")
+
+    def test_unknown_view_rejected(self, viewer):
+        with pytest.raises(VisualizationError, match="camera view"):
+            viewer.show_view("sideways")
+
+    def test_view_from_foreign_thread_rejected(self, viewer):
+        errors: list[Exception] = []
+
+        def _switch() -> None:
+            try:
+                viewer.show_view("dorsal")
+            except Exception as exc:  # noqa: BLE001 - the point of the test
+                errors.append(exc)
+
+        thread = threading.Thread(target=_switch)
+        thread.start()
+        thread.join(10.0)
+        assert errors and isinstance(errors[0], VisualizationError)
+
+    def test_bridge_forwards_set_view(self, viewer):
+        bridge = RealtimeCortexBridge(viewer)
+        bridge.set_view("dorsal")
+        with pytest.raises(VisualizationError, match="camera view"):
+            bridge.set_view("sideways")
+        bridge.close()
+        with pytest.raises(VisualizationError):
+            bridge.set_view("dorsal")

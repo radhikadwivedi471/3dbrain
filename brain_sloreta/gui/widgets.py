@@ -252,6 +252,16 @@ QPushButton#pager:disabled {
     background-color: transparent;
     border-color: #1a212b;
 }
+QPushButton#pager:checked {
+    background-color: #1d2530;
+    border-color: #3a4657;
+    color: #d7dee7;
+}
+QPushButton#pager:checked:disabled {
+    background-color: #141920;
+    border-color: #232a34;
+    color: #5d6b7c;
+}
 
 QGroupBox {
     background-color: #12161d;

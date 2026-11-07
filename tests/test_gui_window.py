@@ -366,6 +366,23 @@ class TestWindowBasics:
         assert "Select an EEG stream" in window.action_hint.text()
         assert env.connects == []
 
+    def test_view_switch_records_the_camera_preference(self, env):
+        """Presentation-only camera choice, recorded before any viewer exists."""
+        window = env.window
+        assert window.viewer is None
+        assert window._viz_config.views == "lateral"
+        assert window.view_side_button.isChecked()
+        assert not window.view_top_button.isChecked()
+
+        window.view_top_button.click()
+        assert window._viz_config.views == "dorsal"
+        assert window.view_top_button.isChecked()
+        assert not window.view_side_button.isChecked()
+
+        window.view_side_button.click()
+        assert window._viz_config.views == "lateral"
+        assert window.view_side_button.isChecked()
+
 
 # ---------------------------------------------------------------------------
 # Discovery flow
