@@ -9,12 +9,12 @@ system (orchestration only — no scientific code in the GUI). Per the
 master spec stop condition, work pauses here — no Phase 11 (no EXE
 packaging, no live hardware acquisition).
 
-`python -m pytest` — **342 passed, 0 failed, 0 errors, 0 skipped** (full
+`python -m pytest` — **343 passed, 0 failed, 0 errors, 0 skipped** (full
 suite, MNE 1.11.0, pylsl 1.18.1, PySide6 6.12.0, Python 3.11.9).
 Baselines: 395 passed at the Phase 10 baseline; 349 before Phase 10;
 338 before Phase 9.5; 309 after the repo-cleanup pass (see
 *Post-Phase-10 cleanup* below). The 395 → 309 reduction is that cleanup
-pass, not a loss of coverage; the improvement round below added 33.
+pass, not a loss of coverage; the improvement round below added 34.
 
 ### Post-Phase-10 cleanup (branch `phase9-visualization`)
 
@@ -61,11 +61,13 @@ before every commit:
   calls `mne.datasets.fetch_fsaverage()` when `fsaverage/bem` is
   missing; the fetcher's machine-wide `SUBJECTS_DIR` write is therefore
   avoided. Cache hit verified (`prepare_anatomy(use_cache=True)`).
-* **`7c2d81b` EEG paging** — the EEG panel shows **8 channels per page**
+* **`7c2d81b` EEG paging** — the EEG panel pages its channels
   (contiguous, display-only: nothing is filtered, decimated or
-  reordered) with `◀ ▶` pager buttons and a `CH 1-8/32 · 4p · 500 Hz`
-  header readout; the plot's ring buffer is reused, so a page switch
-  costs no allocation. 32-ch recordings are fully browsable.
+  reordered) with `◀ ▶` pager buttons; the plot's ring buffer is reused,
+  so a page switch costs no allocation. Originally 8 per page with a
+  `CH 1-8/32 · 4p · 500 Hz` header readout; **`05eb777` raised the page
+  size to 32** (so a 32-ch montage — the reference recording — fits one
+  window untouched and only longer ones page) and removed that readout.
 * **`c31a782` GUI declutter** — the duplicated configuration readout
   (header strip repeated in the cortex header), the `TRANSPORT` label
   and the footer's sampling-rate text were removed; `Model:` /
@@ -79,7 +81,10 @@ before every commit:
   are **latched percentiles `[10, 60, 99.5]`** computed once from the
   first displayed estimate (`VisualizationConfig.clim`,
   `parse_clim()` / `_percentile_limits()`), so the scale no longer
-  jumps between frames.
+  jumps between frames. The colour bar MNE drew for this was wide and
+  tick-numbered; the dashboard now uses the compact `ColorScaleBar`
+  instead (`colorbar=False`, see `05eb777`) while the renderer-level
+  option stays covered by the visualization tests.
 * **`47eae76` inverse prepare-once** — `SloretaEngine` derives the
   inverse operator once at construction (exactly the arguments
   `apply_inverse()` would pass: `nave`, `lambda2`, `method`,
@@ -116,11 +121,25 @@ before every commit:
   (`StreamListWidget(..., trailing=...)`) instead of owning a row, and
   the EEG channel gutter went 86 → 64 px with the `±N µV` label dropped
   (channel names only). ~115 px of chrome returned to the two panels.
-  Failure text still has one always-visible home: `_fail()` writes the
-  error to the stream status line (`set_status(..., "error")`). Guard
-  tests added: `test_empty_chrome_is_gone`,
+  Failure text still had one home after this commit — the stream status
+  line (`set_status(..., "error")`) — removed in turn by `05eb777`.
+  Guard tests added: `test_empty_chrome_is_gone`,
   `test_transport_lives_in_the_source_row`. `test_gui_window.py`
   22 → 24.
+* **`05eb777` last readouts out, 32-ch pages, compact colour scale** —
+  the stream status line (`1 stream(s) found, 1 EEG.` / `No LSL streams
+  found…`) and both panel-header readouts (`CH 1-8/32 · 4p · 500 Hz`,
+  `fsaverage · oct6 · 8196 src`) are gone, so nothing on screen repeats
+  what the panels already show. With no status line left, `_fail()`
+  surfaces a message by opening the detail drawer, where `MODEL STATUS →
+  detail` carries the text. **The EEG page size is now 32**
+  (`MAX_PLOT_CHANNELS`), i.e. every channel of the reference recording
+  in one window and paging only past that. MNE's integrated scalar bar
+  (`colorbar=True`) — wide, with tick numbers nobody reads — is replaced
+  by a **178 px `ColorScaleBar`** in the cortex header: the `hot` ramp
+  sampled through matplotlib with `low` / `high` end labels and no
+  numbers. Tests: `test_gui_window.py` 24 → 25
+  (`TestColorScaleBar`), paging tests reworked for a 40-ch montage.
 
 ## Completed work
 
@@ -496,7 +515,7 @@ before every commit:
     details controls merged into its source row, non-EEG rows
     unselectable), Device Analyzer panel, model-status panel (READY
     only when objects actually exist — never hard-coded), a bounded
-    QPainter live-EEG plot (≤8 evenly spaced channels, 5 s window, no
+    QPainter live-EEG plot (≤32 evenly spaced channels, 5 s window, no
     new dependency), and `CortexHost` (isolated embed of the Phase 9.5
     Brain window; falls back to a separate window with a visible
     message rather than moving visualization logic).
@@ -522,7 +541,7 @@ before every commit:
     shutdown (workers finished, inlet released, no `sloreta-realtime`
     thread, stream removed), GUI screenshot.
   * Tests: `test_gui_state.py` (**28**, pure transition-table coverage)
-    + `test_gui_window.py` (**24** — fake-worker unit tests for
+    + `test_gui_window.py` (**25** — fake-worker unit tests for
     discovery/connect/start-stop/error/reset/shutdown/persistent-viewer
     reuse, widget-level EEG plot/slot tests, channel paging, cortex
     camera toggles, and one real-data
@@ -530,7 +549,7 @@ before every commit:
     production connect/engine/viewer path asserting real estimates,
     cortex renders, in-place updates and GUI-thread-only rendering).
 
-## Test inventory (full suite = 342)
+## Test inventory (full suite = 343)
 
 | Module | Tests | Covers |
 |---|---|---|
@@ -547,7 +566,7 @@ before every commit:
 | `test_visualization.py` | 69 | Phase 9: exact vertex mapping, both hemispheres, dims/non-finite, lifecycle/state recovery, single Brain, latest-only bridge, GUI-thread rendering, timing isolation, science/acquisition isolation; improvement round: `clim` contract, percentile latching, camera views |
 | `test_phase9_5_performance.py` | 11 | Phase 9.5: engine-queue draining/memory release, bounded latest-only consumer, in-place update path (no legacy redraw cycle), bitwise legacy-vs-in-place equality, thread enforcement, clean close |
 | `test_gui_state.py` | 28 | Phase 10: transition table coverage — legal walks, illegal START/duplicate START/busy DISCONNECT, STOP cycles, ERROR from every state, observer/history/predicates |
-| `test_gui_window.py` | 24 | Phase 10: MainWindow with fake workers/engine (discovery/connect/ERROR/start-stop/shutdown/persistent viewer), EEG plot/slot widgets, EEG paging, camera toggles, chrome-removal/transport-row guards, real-data replay integration (production path) |
+| `test_gui_window.py` | 25 | Phase 10: MainWindow with fake workers/engine (discovery/connect/ERROR/start-stop/shutdown/persistent viewer), EEG plot/slot widgets, 32-ch channel paging, camera toggles, chrome-removal/transport-row guards, colour-scale widget, real-data replay integration (production path) |
 | `test_model_anatomy.py` | 9 | fsaverage, BEM, oct6 source space |
 | `test_logging.py` | 3 | logging setup |
 
@@ -668,7 +687,7 @@ before every commit:
 * Phase 10 GUI: one Qt binding only (PySide6 pinned via `QT_API`);
   `pyqtgraph`/`PyQt5` may be present in the environment but are never
   imported by the app. The EEG plot is a lightweight QPainter view
-  (≤8 displayed channels) — presentation only. No EXE packaging, no
+  (≤32 displayed channels) — presentation only. No EXE packaging, no
   auto-updater, no plugin system and no live-hardware acquisition
   (Phase 11, explicitly not requested).
 
