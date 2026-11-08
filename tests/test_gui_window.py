@@ -341,7 +341,6 @@ class TestWindowBasics:
     def test_initial_state_and_actions(self, env):
         window = env.window
         assert window.state is AppState.DISCONNECTED
-        assert window.state_indicator.badge_text == "DISCONNECTED"
         assert not window.start_button.isEnabled()
         assert not window.stop_button.isEnabled()
         assert not window.stream_list.connect_button.isEnabled()
@@ -351,11 +350,33 @@ class TestWindowBasics:
         assert window.minimumWidth() >= 1024
         assert window.minimumHeight() >= 620
 
+    def test_empty_chrome_is_gone(self, env):
+        """Status row / diagnostics readout / STATE badge / footer are gone."""
+        window = env.window
+        for attr in (
+            "action_hint",
+            "diagnostics_label",
+            "state_indicator",
+            "footer_model",
+            "footer_device",
+        ):
+            assert not hasattr(window, attr), attr
+
+    def test_transport_lives_in_the_source_row(self, env):
+        """START/STOP/DETAILS squeeze the stream combo instead of a row."""
+        window = env.window
+        for button in (
+            window.start_button,
+            window.stop_button,
+            window.details_button,
+        ):
+            assert window.stream_list.isAncestorOf(button)
+        assert window.details_frame.isHidden()
+
     def test_start_rejected_while_disconnected(self, env):
         window = env.window
         window.start_acquisition()
         assert window.state is AppState.DISCONNECTED
-        assert "Start unavailable" in window.action_hint.text()
         assert env.engines == []
         assert not window.run_tick_active
 
@@ -363,7 +384,6 @@ class TestWindowBasics:
         window = env.window
         window.connect_selected()
         assert window.state is AppState.DISCONNECTED
-        assert "Select an EEG stream" in window.action_hint.text()
         assert env.connects == []
 
     def test_view_switch_records_the_camera_preference(self, env):
@@ -419,7 +439,6 @@ class TestDiscoveryFlow:
         refresh_and_wait(window)
         assert window.state is AppState.DISCONNECTED
         assert "No LSL streams found" in window.stream_list.status_label.text()
-        assert "No LSL streams found" in window.action_hint.text()
         assert not window.stream_list.connect_button.isEnabled()
 
     def test_discovery_failure_surfaces_error(self, env, monkeypatch):
@@ -428,7 +447,6 @@ class TestDiscoveryFlow:
         refresh_and_wait(window)
         assert window.state is AppState.ERROR
         assert "LSL discovery failed" in window.last_error
-        assert window.state_indicator.badge_text == "ERROR"
         # ERROR resets through Refresh
         patch_discovery(monkeypatch, streams=[make_entry()])
         refresh_and_wait(window)
@@ -448,7 +466,6 @@ class TestConnectFlow:
         connect_and_wait(window)
 
         assert window.state is AppState.READY
-        assert window.state_indicator.badge_text == "READY"
         assert window.start_button.isEnabled()
         assert not window.stop_button.isEnabled()
         assert window.stream_list.disconnect_button.isEnabled()
@@ -473,7 +490,6 @@ class TestConnectFlow:
         assert window.viewer is not None
         assert window.cortex_host.embedded
         assert window.bridge is not None
-        assert "READY" in window.action_hint.text()
 
     def test_connect_error_state_and_reset(self, env, monkeypatch):
         window = env.window
@@ -484,16 +500,15 @@ class TestConnectFlow:
         window.connect_selected()
         wait_until(lambda: window.state is AppState.ERROR, 10, window, "ERROR state")
         assert "connection exploded" in window.last_error
+        # failures land on the always-visible stream status line
+        assert "connection exploded" in window.stream_list.status_label.text()
         model = window.model_panel.texts()
         assert model["forward"] == "ERROR"
-        assert window.state_indicator.badge_text == "ERROR"
         assert not window.start_button.isEnabled()
 
         # reset through Disconnect (ERROR -> DISCONNECTED)
         window.disconnect_stream()
         assert window.state is AppState.DISCONNECTED
-        assert window.state_indicator.detail_text == "Reset after error."
-        assert "Press Refresh" in window.action_hint.text()
 
         # and the next connect works again
         window._connect_factory.error = None  # noqa: SLF001
@@ -527,7 +542,6 @@ class TestStartStopLifecycle:
 
         window.start_acquisition()
         assert window.state is AppState.RUNNING
-        assert window.state_indicator.badge_text == "RUNNING"
         assert len(env.engines) == 1
         engine = env.engines[0]
         assert engine.started == 1

@@ -58,7 +58,6 @@ from brain_sloreta.gui.widgets import (
     EegPlotWidget,
     ModelPanel,
     ModelStatus,
-    StateIndicator,
     StreamListWidget,
 )
 from brain_sloreta.gui.workers import (
@@ -203,49 +202,23 @@ class MainWindow(QMainWindow):
         card_layout.setContentsMargins(0, 0, 0, 0)
         card_layout.setSpacing(0)
 
-        # header strip: identity only (locked configuration lives in the
-        # panel headers and the details drawer, never duplicated here)
-        header = QFrame()
-        header.setObjectName("headerStrip")
-        header_box = QHBoxLayout(header)
-        header_box.setContentsMargins(14, 8, 14, 8)
-        header_box.setSpacing(14)
-        title = QLabel("BRAIN sLORETA")
-        title.setObjectName("title")
-        header_box.addWidget(title)
-        subtitle = QLabel("REAL-TIME EEG SOURCE LOCALIZATION")
-        subtitle.setObjectName("dimLabel")
-        header_box.addWidget(subtitle, stretch=1)
-        card_layout.addWidget(header)
+        # header strip removed: the card starts with the source row
 
         body = QVBoxLayout()
         body.setContentsMargins(14, 10, 14, 10)
         body.setSpacing(8)
 
-        # -- source row: label + dropdown + actions --------------------------
-        self.stream_list = StreamListWidget()
-        body.addWidget(self.stream_list)
-
-        # -- status line: state dot + hint ------------------------------------
-        status_row = QHBoxLayout()
-        status_row.setSpacing(16)
-        self.state_indicator = StateIndicator()
-        status_row.addWidget(self.state_indicator, stretch=2)
-        self.action_hint = QLabel(
-            "Connect an LSL stream, then press Start."
+        # -- source row: label + dropdown + transport/details controls --------
+        self.start_button = QPushButton("START")
+        self.start_button.setObjectName("pillGreen")
+        self.stop_button = QPushButton("STOP")
+        self.stop_button.setObjectName("pillRed")
+        self.details_button = QPushButton("DETAILS")
+        self.details_button.setObjectName("ghost")
+        self.stream_list = StreamListWidget(
+            trailing=(self.start_button, self.stop_button, self.details_button)
         )
-        self.action_hint.setObjectName("hint")
-        status_row.addWidget(self.action_hint, stretch=3)
-        body.addLayout(status_row)
-
-        # -- diagnostics: own right-aligned row so it can never overflow -----
-        diag_row = QHBoxLayout()
-        diag_row.setContentsMargins(0, 0, 2, 0)
-        self.diagnostics_label = QLabel("idle")
-        self.diagnostics_label.setObjectName("diagnostics")
-        self.diagnostics_label.setAlignment(Qt.AlignmentFlag.AlignRight)
-        diag_row.addWidget(self.diagnostics_label, stretch=1)
-        body.addLayout(diag_row)
+        body.addWidget(self.stream_list)
 
         # -- two panels, each with an instrument header bar ------------------
         panels = QHBoxLayout()
@@ -316,36 +289,6 @@ class MainWindow(QMainWindow):
         panels.addWidget(self.cortex_panel, stretch=1)
         body.addLayout(panels, stretch=1)
 
-        # -- transport controls (rectangular momentary switches) -------------
-        actions = QHBoxLayout()
-        actions.setSpacing(10)
-        actions.addStretch(1)
-        self.start_button = QPushButton("START")
-        self.start_button.setObjectName("pillGreen")
-        self.stop_button = QPushButton("STOP")
-        self.stop_button.setObjectName("pillRed")
-        actions.addWidget(self.start_button)
-        actions.addWidget(self.stop_button)
-        actions.addStretch(1)
-        body.addLayout(actions)
-
-        body.addWidget(_separator())
-
-        # -- footer status strip ----------------------------------------------
-        footer = QHBoxLayout()
-        footer.setSpacing(14)
-        self.footer_model = QLabel("Model: —")
-        self.footer_model.setObjectName("footer")
-        self.footer_device = QLabel("Device: —")
-        self.footer_device.setObjectName("footer")
-        self.footer_device.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.details_button = QPushButton("DETAILS")
-        self.details_button.setObjectName("ghost")
-        footer.addWidget(self.footer_model, stretch=1)
-        footer.addWidget(self.footer_device, stretch=2)
-        footer.addWidget(self.details_button)
-        body.addLayout(footer)
-
         # -- collapsible Device / Model detail drawer (hidden by default) -----
         self.details_frame = QFrame()
         details_box = QHBoxLayout(self.details_frame)
@@ -380,13 +323,11 @@ class MainWindow(QMainWindow):
             lambda: self._set_cortex_view("lateral")
         )
 
-        # single run tick: cortex pump + EEG presentation + diagnostics
+        # single run tick: cortex pump + EEG presentation
         self._run_timer = QTimer(self)
         self._run_timer.setInterval(RUN_TICK_MS)
         self._run_timer.timeout.connect(self._on_run_tick)
-        self._diag_tick = 0
         self._sync_pager()
-        self._update_footer()
 
     def _flip_eeg_page(self, delta: int) -> None:
         """Move the EEG panel to the previous/next channel page."""
@@ -494,13 +435,11 @@ class MainWindow(QMainWindow):
         return True
 
     def _on_transition(self, old: AppState, new: AppState) -> None:
-        self.state_indicator.set_state(new, self._detail_text)
         self._sync_actions()
         logger.info("State: %s -> %s", old.value, new.value)
 
     def _set_detail_text(self, text: str) -> None:
         self._detail_text = text
-        self.state_indicator.set_state(self._machine.state, text)
 
     def _sync_actions(self) -> None:
         state = self._machine.state
@@ -525,12 +464,6 @@ class MainWindow(QMainWindow):
         self.start_button.setEnabled(state is AppState.READY)
         self.stop_button.setEnabled(state is AppState.RUNNING)
 
-    def _set_detail(self, text: str, level: str = "hint") -> None:
-        self.action_hint.setText(text)
-        self.action_hint.setObjectName(level)
-        self.action_hint.style().unpolish(self.action_hint)
-        self.action_hint.style().polish(self.action_hint)
-
     def _fail(self, message: str) -> None:
         """Surface an error: visible state, stopped timers/engine, no swallow."""
         logger.error("GUI error: %s", message)
@@ -548,31 +481,14 @@ class MainWindow(QMainWindow):
         else:
             self._set_detail_text(message)
         self.model_panel.set_status(ModelStatus.failed(message))
-        self._set_detail(f"ERROR — {message}", "error")
-        self._update_footer()
+        # the stream status line is the only always-visible text left:
+        # failures must land there, not just in the hidden detail drawer
+        self.stream_list.set_status(message, "error")
         self._sync_actions()
 
     # ------------------------------------------------------------------
-    # Presentation helpers (footer strip / detail drawer)
+    # Presentation helpers (detail drawer)
     # ------------------------------------------------------------------
-
-    def _update_footer(self) -> None:
-        """Refresh the compact footer (Model / Device) from state."""
-        forward = self.model_panel.texts().get("forward", "-")
-        if forward.startswith("READY"):
-            model_word = "Ready"
-        elif forward.startswith("ERROR"):
-            model_word = "Error"
-        else:
-            model_word = "Not prepared"
-        self.footer_model.setText(f"Model: {model_word}")
-        result = self._connect_result
-        if result is not None and self._entry is not None:
-            self.footer_device.setText(
-                f"Device: {result.entry.name} · {result.report.n_channels} ch"
-            )
-        else:
-            self.footer_device.setText("Device: —")
 
     def _toggle_details(self) -> None:
         """Show/hide the Device/Model detail drawer."""
@@ -596,7 +512,6 @@ class MainWindow(QMainWindow):
             self._go(AppState.DISCONNECTED)
         if not self._go(AppState.DISCOVERING):
             return
-        self._set_detail("Discovering LSL streams…")
         self.stream_list.set_status("Discovering LSL streams…")
         worker = DiscoveryWorker(self)
         worker.found.connect(self._on_streams_found)
@@ -612,13 +527,6 @@ class MainWindow(QMainWindow):
         streams = [e for e in entries if isinstance(e, StreamEntry)]
         self._go(AppState.DISCONNECTED)
         self.stream_list.set_streams(streams)
-        if not streams:
-            self._set_detail(
-                "No LSL streams found — start a source (e.g. replay) "
-                "and press Refresh."
-            )
-        else:
-            self._set_detail(f"{len(streams)} LSL stream(s) discovered.")
         self._sync_actions()
 
     def _on_discovery_failed(self, message: str) -> None:
@@ -639,9 +547,6 @@ class MainWindow(QMainWindow):
             self._go(AppState.DISCONNECTED)
         entry = self.stream_list.selected()
         if entry is None:
-            self._set_detail(
-                "Select an EEG stream first (or press Refresh).", "warning"
-            )
             return
         if not self._go(AppState.CONNECTING, f"Connecting to {entry.name}…"):
             return
@@ -694,7 +599,6 @@ class MainWindow(QMainWindow):
             self._fail(f"unexpected connect result: {result!r}")
             return
         try:
-            self._set_detail("Preparing cortex viewer (first connect only)…")
             # paint the PREPARING status before the one-time VTK init blocks
             from PySide6.QtWidgets import QApplication
 
@@ -719,7 +623,6 @@ class MainWindow(QMainWindow):
                 f"{status.anatomy} · {status.source_space} · "
                 f"{status.n_sources} src"
             )
-        self._update_footer()
         self.eeg_plot.configure(
             list(result.probe_eeg.ch_names), float(result.probe_eeg.sfreq)
         )
@@ -730,8 +633,6 @@ class MainWindow(QMainWindow):
             f"READY — {result.entry.name} "
             f"({result.report.n_channels} ch @ {result.report.sfreq:g} Hz)",
         )
-        self._set_detail("READY — press Start to begin real-time processing.")
-        self.diagnostics_label.setText("ready (not running)")
 
     def _on_connect_failed(self, message: str) -> None:
         if self._shutting_down:
@@ -773,10 +674,6 @@ class MainWindow(QMainWindow):
             logger.debug(
                 "START rejected (state=%s).", self._machine.state.value
             )
-            self._set_detail(
-                f"Start unavailable in state {self._machine.state.value.upper()}.",
-                "warning",
-            )
             return
         result = self._connect_result
         bridge = self._bridge
@@ -800,11 +697,8 @@ class MainWindow(QMainWindow):
             return
         self._engine = engine
         self.eeg_plot.clear()
-        self._diag_tick = 0
         self._go(AppState.RUNNING, "RUNNING — real-time sLORETA active.")
-        self._set_detail("RUNNING — newest estimates are rendered continuously.")
         self._run_timer.start()
-        self._update_diagnostics()
 
     def stop_acquisition(self) -> None:
         """STOP: joins the engine worker, drains results, back to READY."""
@@ -835,8 +729,6 @@ class MainWindow(QMainWindow):
             self._fail(f"Realtime loop failed: {engine.error!r}")
             return
         self._go(AppState.READY, "READY — processing stopped.")
-        self._set_detail("Stopped — READY (press Start to run again).")
-        self._update_diagnostics()
 
     # ------------------------------------------------------------------
     # Flow: disconnect / reset
@@ -852,20 +744,15 @@ class MainWindow(QMainWindow):
         if state is AppState.ERROR:
             self._reset_session()
             self._go(AppState.DISCONNECTED, "Reset after error.")
-            self._set_detail("Reset — disconnected. Press Refresh to retry.")
             return
         if state is not AppState.READY:
             logger.debug(
                 "DISCONNECT rejected (state=%s).", state.value
             )
-            self._set_detail(
-                "Disconnect only when READY (Stop first).", "warning"
-            )
             return
         self._reset_session()
         self.device_panel.clear()
         self._go(AppState.DISCONNECTED, "Disconnected.")
-        self._set_detail("Disconnected. Press Refresh to list streams again.")
 
     def _reset_session(self) -> None:
         """Release engine/receiver/workers; keep the persistent viewer."""
@@ -894,7 +781,6 @@ class MainWindow(QMainWindow):
         self._eeg_header_idle = True
         self._sync_pager()
         self.cortex_header_readout.setText("fsaverage · oct6")
-        self._update_footer()
 
     # ------------------------------------------------------------------
     # Run tick (GUI thread): visualization pump + EEG presentation
@@ -919,42 +805,6 @@ class MainWindow(QMainWindow):
         chunk = self._eeg_slot.take()
         if chunk is not None:
             self.eeg_plot.push(chunk)
-        self._diag_tick += 1
-        if self._diag_tick % 15 == 0:
-            self._update_diagnostics()
-
-    def _update_diagnostics(self) -> None:
-        """Compact instrument readout; must fit one line at 11 px mono."""
-        parts: list[str] = []
-        engine = self._engine
-        if engine is not None:
-            stats = engine.stats
-            parts.append(f"upd={stats.n_updates}")
-            parts.append(f"eng_drop={stats.dropped_results}")
-            parts.append(f"q={engine.pending_results}")
-            parts.append(
-                f"sci={stats.mean_total_scientific_s * 1000:.0f}ms"
-            )
-            if engine.state is not None:
-                parts.append(f"eng={engine.state.value}")
-        bridge = self._bridge
-        if bridge is not None:
-            parts.append(f"ren={bridge.n_pumped}")
-            parts.append(f"b_drop={bridge.dropped_count}")
-            parts.append(f"drain={bridge.drained_count}")
-            parts.append(f"pend={bridge.pending_count}")
-        viewer = self._viewer
-        if viewer is not None:
-            parts.append(
-                f"ren_mean={viewer.stats.mean_update_s * 1000:.0f}ms"
-            )
-            parts.append(
-                f"inpl={viewer.in_place_updates}/{viewer.full_updates}"
-            )
-        parts.append(f"chunk={self._eeg_slot.n_offered}")
-        self.diagnostics_label.setText(
-            " · ".join(parts) if parts else "idle"
-        )
 
     # ------------------------------------------------------------------
     # Shutdown
@@ -1033,14 +883,6 @@ class MainWindow(QMainWindow):
             if app is not None:
                 app.processEvents()
             time.sleep(0.01)
-
-
-def _separator() -> QFrame:
-    """1 px horizontal rule matching the chassis style."""
-    line = QFrame()
-    line.setObjectName("separator")
-    line.setFixedHeight(1)
-    return line
 
 
 def _panel_header(

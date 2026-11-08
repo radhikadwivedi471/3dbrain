@@ -37,7 +37,6 @@ from PySide6.QtWidgets import (
 
 from brain_sloreta.device import DeviceReport
 from brain_sloreta.eeg import CommonEEG
-from brain_sloreta.gui.state import AppState
 from brain_sloreta.gui.workers import StreamEntry
 
 # ---------------------------------------------------------------------------
@@ -60,11 +59,6 @@ QFrame#card {
     border: 1px solid #232a34;
     border-radius: 0;
 }
-QFrame#headerStrip {
-    background-color: #161c25;
-    border: none;
-    border-bottom: 2px solid #2b3542;
-}
 QFrame#sourcePanel {
     background-color: #12161d;
     border: 1px solid #232a34;
@@ -80,19 +74,8 @@ QFrame#panelHeader {
     border: none;
     border-bottom: 1px solid #232a34;
 }
-QFrame#separator {
-    border: none;
-    border-top: 1px solid #232a34;
-    max-height: 1px;
-    background-color: transparent;
-}
 
 QLabel { background-color: transparent; }
-QLabel#title {
-    color: #e8eef5;
-    font-size: 13px;
-    font-weight: 700;
-}
 QLabel#panelTitle {
     color: #8b98a8;
     font-size: 11px;
@@ -108,16 +91,6 @@ QLabel#hint { color: #7d8a99; }
 QLabel#value { color: #d7dee7; }
 QLabel#error { color: #ff7b8a; }
 QLabel#warning { color: #e8b45a; }
-QLabel#footer {
-    color: #7d8a99;
-    font-family: Consolas, "Cascadia Mono", "DejaVu Sans Mono", monospace;
-    font-size: 11px;
-}
-QLabel#diagnostics {
-    color: #5d6b7c;
-    font-family: Consolas, "Cascadia Mono", "DejaVu Sans Mono", monospace;
-    font-size: 11px;
-}
 
 QComboBox {
     background-color: #0d1117;
@@ -287,88 +260,6 @@ DARK_STYLESHEET = DARK_STYLESHEET.replace(
     os.path.join(os.path.dirname(__file__), "arrow_down.png").replace("\\", "/"),
 )
 
-_STATE_COLORS: dict[AppState, str] = {
-    AppState.DISCONNECTED: "#7d8a99",
-    AppState.DISCOVERING: "#e8b45a",
-    AppState.CONNECTING: "#e8b45a",
-    AppState.ANALYZING_DEVICE: "#e8b45a",
-    AppState.PREPARING: "#e8b45a",
-    AppState.READY: "#45c98a",
-    AppState.RUNNING: "#39c0e8",
-    AppState.STOPPING: "#e8b45a",
-    AppState.ERROR: "#ff7b8a",
-}
-
-_STATE_LABELS: dict[AppState, str] = {
-    AppState.DISCONNECTED: "DISCONNECTED",
-    AppState.DISCOVERING: "DISCOVERING",
-    AppState.CONNECTING: "CONNECTING",
-    AppState.ANALYZING_DEVICE: "ANALYZING DEVICE",
-    AppState.PREPARING: "PREPARING MODEL",
-    AppState.READY: "READY",
-    AppState.RUNNING: "RUNNING",
-    AppState.STOPPING: "STOPPING",
-    AppState.ERROR: "ERROR",
-}
-
-
-def state_label(state: AppState) -> str:
-    """Human-readable label for one application state."""
-    return _STATE_LABELS.get(state, state.value.upper())
-
-
-# ---------------------------------------------------------------------------
-# State indicator
-# ---------------------------------------------------------------------------
-
-
-class StateIndicator(QWidget):
-    """Status line: colored dot + state text + optional detail message."""
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(6)
-        prefix = QLabel("STATE")
-        prefix.setObjectName("dimLabel")
-        self._dot = QLabel("●")
-        self._badge = QLabel("DISCONNECTED")
-        self._detail = QLabel("")
-        self._detail.setObjectName("hint")
-        self._detail.setWordWrap(False)
-        layout.addWidget(prefix)
-        layout.addWidget(self._dot)
-        layout.addWidget(self._badge)
-        layout.addSpacing(6)
-        layout.addWidget(self._detail, stretch=1)
-        self.set_state(AppState.DISCONNECTED, "")
-
-    @property
-    def badge_text(self) -> str:
-        """Displayed state label (for tests/validation)."""
-        return self._badge.text()
-
-    @property
-    def detail_text(self) -> str:
-        """Displayed detail message (for tests/validation)."""
-        return self._detail.text()
-
-    def set_state(self, state: AppState, detail: str = "") -> None:
-        self._badge.setText(state_label(state))
-        color = _STATE_COLORS.get(state, "#7d8a99")
-        self._dot.setStyleSheet(f"color: {color}; font-size: 13px;")
-        self._badge.setStyleSheet(
-            f"color: {color}; font-weight: 700; background-color: transparent;"
-        )
-        self._detail.setText(detail)
-        self._detail.setObjectName(
-            "error" if state is AppState.ERROR else "hint"
-        )
-        # re-polish so the objectName-driven stylesheet applies
-        self._detail.style().unpolish(self._detail)
-        self._detail.style().polish(self._detail)
-
 
 # ---------------------------------------------------------------------------
 # LSL stream list
@@ -376,9 +267,19 @@ class StateIndicator(QWidget):
 
 
 class StreamListWidget(QFrame):
-    """LSL source row: dropdown + Refresh / Connect / Disconnect."""
+    """LSL source row: dropdown + Refresh / Connect / Disconnect.
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    ``trailing`` inserts extra controls (transport, details) after the
+    disconnect switch in the same row; the dropdown then shares the
+    remaining width instead of the row growing.
+    """
+
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        *,
+        trailing: QWidget | Sequence[QWidget] | None = None,
+    ) -> None:
         super().__init__(parent)
         self.setObjectName("sourcePanel")
         outer = QVBoxLayout(self)
@@ -405,6 +306,12 @@ class StreamListWidget(QFrame):
         row.addWidget(self.refresh_button)
         row.addWidget(self.connect_button)
         row.addWidget(self.disconnect_button)
+        if trailing is not None:
+            row.addSpacing(10)
+            for widget in (
+                trailing if isinstance(trailing, Sequence) else (trailing,)
+            ):
+                row.addWidget(widget)
         outer.addLayout(row)
 
         self.status_label = QLabel("Press DISCOVER to scan for LSL streams.")
@@ -988,7 +895,7 @@ class EegPlotWidget(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
         rect = self.rect()
         painter.fillRect(rect, QColor(_PLOT_BG))
-        left, right, top, bottom = 86, 8, 14, 18
+        left, right, top, bottom = 64, 8, 14, 18
         painter.fillRect(
             QRectF(rect.left(), rect.top(), left, rect.height()),
             QColor(_GUTTER_BG),
@@ -1044,19 +951,13 @@ class EegPlotWidget(QWidget):
             )
             painter.setPen(QPen(QColor(_PLOT_COLORS[c % len(_PLOT_COLORS)]), 1))
             painter.drawPolyline(poly)
-            # gutter: channel name + full-scale range
+            # gutter: channel name
             painter.setPen(QColor(_TEXT_LABEL))
             painter.setFont(label_font)
             painter.drawText(
                 QRectF(4, y0, left - 10, row_h),
                 Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
                 f"{self._ch_names[c]}",
-            )
-            painter.setPen(QColor(_TEXT_DIM))
-            painter.drawText(
-                QRectF(4, y0 + row_h / 2, left - 10, row_h / 2),
-                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
-                f"±{scale:.0f} µV",
             )
 
         # time axis: edge labels + one label per interior 1 s gridline
