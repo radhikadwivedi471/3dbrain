@@ -21,7 +21,7 @@ from typing import Any, Sequence
 
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
+from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
@@ -314,10 +314,6 @@ class StreamListWidget(QFrame):
                 row.addWidget(widget)
         outer.addLayout(row)
 
-        self.status_label = QLabel("Press DISCOVER to scan for LSL streams.")
-        self.status_label.setObjectName("hint")
-        outer.addWidget(self.status_label)
-
         self._streams: list[StreamEntry] = []
         self.set_actions(refresh=True, connect=False, disconnect=False)
 
@@ -356,19 +352,6 @@ class StreamListWidget(QFrame):
             if eeg_idx is not None:
                 self.combo.setCurrentIndex(eeg_idx)
         self.combo.blockSignals(False)
-        if not self._streams:
-            self.status_label.setText(
-                "No LSL streams found — is the source running?"
-            )
-            self.status_label.setObjectName("warning")
-        else:
-            n_eeg = sum(1 for e in self._streams if e.is_eeg)
-            self.status_label.setText(
-                f"{len(self._streams)} stream(s) found, {n_eeg} EEG."
-            )
-            self.status_label.setObjectName("hint")
-        self.status_label.style().unpolish(self.status_label)
-        self.status_label.style().polish(self.status_label)
         self._sync_connect_button()
 
     def selected(self) -> StreamEntry | None:
@@ -389,12 +372,6 @@ class StreamListWidget(QFrame):
                     self.combo.setCurrentIndex(i)
                 return self.selected() is not None
         return False
-
-    def set_status(self, text: str, level: str = "hint") -> None:
-        self.status_label.setText(text)
-        self.status_label.setObjectName(level)
-        self.status_label.style().unpolish(self.status_label)
-        self.status_label.style().polish(self.status_label)
 
     def set_list_enabled(self, enabled: bool) -> None:
         self.combo.setEnabled(enabled)
@@ -635,7 +612,9 @@ class ModelPanel(QGroupBox):
 # ---------------------------------------------------------------------------
 
 #: Channels drawn simultaneously — the page size of the channel pager.
-MAX_PLOT_CHANNELS = 8
+#: Everything up to this many channels fits in one window; only longer
+#: montages are paged.
+MAX_PLOT_CHANNELS = 32
 
 #: Visible time window (seconds).
 PLOT_WINDOW_S = 5.0
@@ -750,7 +729,7 @@ class EegPlotWidget(QWidget):
 
     @property
     def page_label(self) -> str:
-        """``"1-8/32"`` — 1-based inclusive range of drawn channels."""
+        """``"1-32/64"`` — 1-based inclusive range of drawn channels."""
         if not self._all_names:
             return "0/0"
         if self._subset.size == 0:
@@ -975,6 +954,102 @@ class EegPlotWidget(QWidget):
                 f"−{t:.0f}",
             )
             t += 1.0
+
+
+# ---------------------------------------------------------------------------
+# Colour scale (compact, unnumbered replacement for the renderer's bar)
+# ---------------------------------------------------------------------------
+
+
+def _colormap_stops(name: str, n: int = 9) -> list[tuple[float, QColor]]:
+    """Sample a matplotlib colormap into ``n`` gradient stops (0 → 1)."""
+    try:
+        import matplotlib
+
+        try:
+            cmap = matplotlib.colormaps[name]
+        except AttributeError:  # matplotlib < 3.6
+            from matplotlib import cm
+
+            cmap = cm.get_cmap(name)
+        rgba = cmap(np.linspace(0.0, 1.0, n))
+    except Exception:  # noqa: BLE001 - unknown/absent map: neutral ramp
+        return [(0.0, QColor("#0d1117")), (1.0, QColor("#d7dee7"))]
+    stops: list[tuple[float, QColor]] = []
+    for i, (r, g, b, a) in enumerate(rgba):
+        stops.append(
+            (
+                i / (n - 1),
+                QColor(
+                    int(round(float(r) * 255)),
+                    int(round(float(g) * 255)),
+                    int(round(float(b) * 255)),
+                    int(round(float(a) * 255)),
+                ),
+            )
+        )
+    return stops
+
+
+class ColorScaleBar(QWidget):
+    """Small colour strip with ``low`` / ``high`` end labels — no numbers.
+
+    This replaces the renderer's integrated scalar bar, which spans the
+    panel and labels its ticks with values nobody reads on screen. The
+    dashboard only needs the mapping direction, so this widget paints the
+    colormap ramp itself and says which end is which.
+    """
+
+    def __init__(
+        self, colormap: str = "hot", parent: QWidget | None = None
+    ) -> None:
+        super().__init__(parent)
+        self._colormap = colormap
+        self._stops = _colormap_stops(colormap)
+        self.setFixedSize(178, 16)
+        self.setToolTip(
+            f"Colour scale ({colormap}): low activity → high activity"
+        )
+
+    @property
+    def colormap(self) -> str:
+        """Colormap this strip was built from."""
+        return self._colormap
+
+    @property
+    def n_stops(self) -> int:
+        """Gradient stops painted (0 → 1 of the colormap)."""
+        return len(self._stops)
+
+    def paintEvent(self, event: Any) -> None:  # noqa: D102 - Qt callback
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        rect = self.rect()
+        painter.setFont(QFont("Consolas", 8))
+        painter.setPen(QColor(_TEXT_DIM))
+        side = 26.0
+        bar = QRectF(
+            side + 2.0,
+            (rect.height() - 8.0) / 2.0,
+            rect.width() - 2.0 * side - 4.0,
+            8.0,
+        )
+        if bar.width() <= 1.0:
+            return
+        painter.drawText(
+            QRectF(0.0, 0.0, side - 4.0, rect.height()),
+            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
+            "low",
+        )
+        gradient = QLinearGradient(bar.topLeft(), bar.topRight())
+        for offset, color in self._stops:
+            gradient.setColorAt(offset, color)
+        painter.fillRect(bar, gradient)
+        painter.drawText(
+            QRectF(bar.right() + 4.0, 0.0, side, rect.height()),
+            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+            "high",
+        )
 
 
 # ---------------------------------------------------------------------------

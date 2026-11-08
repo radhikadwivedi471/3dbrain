@@ -361,6 +361,10 @@ class TestWindowBasics:
             "footer_device",
         ):
             assert not hasattr(window, attr), attr
+        # no per-panel readouts either (model/anatomy readout, CH/sfreq line)
+        assert not hasattr(window, "eeg_header_readout")
+        assert not hasattr(window, "cortex_header_readout")
+        assert not hasattr(window.stream_list, "status_label")
 
     def test_transport_lives_in_the_source_row(self, env):
         """START/STOP/DETAILS squeeze the stream combo instead of a row."""
@@ -424,7 +428,6 @@ class TestDiscoveryFlow:
         assert len(streams) == 2
         assert window.stream_list.selected() is eeg_entry
         assert window.stream_list.connect_button.isEnabled()
-        assert "2 stream(s) found, 1 EEG." in window.stream_list.status_label.text()
 
         # non-EEG dropdown entry must not be selectable
         item = window.stream_list.combo.model().item(1)
@@ -438,7 +441,6 @@ class TestDiscoveryFlow:
         patch_discovery(monkeypatch, streams=[])
         refresh_and_wait(window)
         assert window.state is AppState.DISCONNECTED
-        assert "No LSL streams found" in window.stream_list.status_label.text()
         assert not window.stream_list.connect_button.isEnabled()
 
     def test_discovery_failure_surfaces_error(self, env, monkeypatch):
@@ -484,8 +486,8 @@ class TestConnectFlow:
         assert model["inverse"].startswith("READY")
         assert model["sloreta"].startswith("READY")
 
-        # EEG plot configured from the probe chunk (8 displayed channels)
-        assert len(window.eeg_plot.channel_labels) == 8
+        # EEG plot configured from the probe chunk (all 16 fit one page)
+        assert len(window.eeg_plot.channel_labels) == 16
         assert window.eeg_plot.display_channels[0] == "Fp1"
         assert window.viewer is not None
         assert window.cortex_host.embedded
@@ -500,10 +502,11 @@ class TestConnectFlow:
         window.connect_selected()
         wait_until(lambda: window.state is AppState.ERROR, 10, window, "ERROR state")
         assert "connection exploded" in window.last_error
-        # failures land on the always-visible stream status line
-        assert "connection exploded" in window.stream_list.status_label.text()
+        # with no status line left, a failure surfaces in the detail drawer
         model = window.model_panel.texts()
+        assert model["detail"] == "connection exploded"
         assert model["forward"] == "ERROR"
+        assert not window.details_frame.isHidden()
         assert not window.start_button.isEnabled()
 
         # reset through Disconnect (ERROR -> DISCONNECTED)
@@ -682,15 +685,14 @@ class TestShutdown:
 
 class TestEegPlotWidget:
     def test_configure_push_and_mismatch(self, qapp):
-        from brain_sloreta.gui.widgets import EegPlotWidget
+        from brain_sloreta.gui.widgets import MAX_PLOT_CHANNELS, EegPlotWidget
 
+        assert MAX_PLOT_CHANNELS == 32  # paging only past 32 channels
         plot = EegPlotWidget()
         plot.configure(TEST_CH_NAMES, 500.0)
-        # first page: the first MAX_PLOT_CHANNELS (8) channels, contiguous
-        assert plot.channel_labels == (
-            "Fp1", "Fp2", "F3", "F4", "C3", "C4", "P3", "P4",
-        )
-        assert plot.page_label == "1-8/16"
+        # 16 channels fit on the single page (page size is 32)
+        assert plot.channel_labels == TEST_CH_NAMES
+        assert plot.page_label == "1-16/16"
 
         ok = plot.push(make_probe_eeg())
         assert ok
@@ -727,9 +729,10 @@ class TestEegPlotWidget:
     def test_channel_paging_is_display_only(self, qapp):
         from brain_sloreta.gui.widgets import EegPlotWidget
 
+        names = tuple(f"CH{i:02d}" for i in range(40))  # > one page
         plot = EegPlotWidget()
-        plot.configure(TEST_CH_NAMES, 500.0)
-        assert plot.all_channel_names == TEST_CH_NAMES
+        plot.configure(names, 500.0)
+        assert plot.all_channel_names == names
         assert plot.n_pages == 2
         assert plot.page_index == 0
         assert plot.has_prev_page is False
@@ -738,29 +741,36 @@ class TestEegPlotWidget:
         assert plot.prev_page() is False  # clamped at the first page
         assert plot.next_page() is True
         assert plot.page_index == 1
-        assert plot.page_label == "9-16/16"
-        assert plot.display_channels == tuple(TEST_CH_NAMES[8:])
+        assert plot.page_label == "33-40/40"
+        assert plot.display_channels == names[32:]
         assert plot.has_prev_page is True
         assert plot.has_next_page is False
         assert plot.next_page() is False  # clamped at the last page
 
         # every configured channel stays recognized, whatever page is drawn
-        assert plot.push(make_probe_eeg()) is True
+        probe = CommonEEG(
+            data=np.zeros((len(names), 8)),
+            timestamps=np.arange(8) / 500.0,
+            sfreq=500.0,
+            ch_names=names,
+            ch_types=tuple("eeg" for _ in names),
+        )
+        assert plot.push(probe) is True
         assert plot.n_pushed == 1
         assert plot.n_points > 0
 
         # a page change resets only the visible ring, not the push counters
         assert plot.set_page(0) is True
-        assert plot.page_label == "1-8/16"
+        assert plot.page_label == "1-32/40"
         assert plot.n_points == 0
         assert plot.n_pushed == 1
 
-        # a short list never has overlapping pages
-        plot.configure(TEST_CH_NAMES[:12], 500.0)
-        assert plot.n_pages == 2
-        assert plot.set_page(1) is True
-        assert plot.page_label == "9-12/12"
-        assert plot.display_channels == tuple(TEST_CH_NAMES[8:12])
+        # a montage that fits one page is never paged
+        plot.configure(TEST_CH_NAMES, 500.0)
+        assert plot.n_pages == 1
+        assert plot.page_label == "1-16/16"
+        assert plot.has_prev_page is False
+        assert plot.has_next_page is False
 
         plot.configure(TEST_CH_NAMES[:4], 500.0)
         assert plot.n_pages == 1
@@ -779,34 +789,49 @@ class TestEegPlotWidget:
         assert plot.has_next_page is False
         assert plot.push(make_probe_eeg()) is False
 
-    def test_pager_switches_drive_the_eeg_header(
+    def test_pager_switches_drive_the_channel_page(
         self, qapp, offscreen_viz_config
     ):
         window = MainWindow(viz_config=offscreen_viz_config)
         try:
-            assert window.eeg_header_readout.text() == "AWAITING STREAM"
             assert window.eeg_page_prev.isEnabled() is False
             assert window.eeg_page_next.isEnabled() is False
 
-            window.eeg_plot.configure(TEST_CH_NAMES, 500.0)
-            window._eeg_header_idle = False  # noqa: SLF001 - as _connect does
+            names = tuple(f"CH{i:02d}" for i in range(40))
+            window.eeg_plot.configure(names, 500.0)
             window._sync_pager()  # noqa: SLF001
-            assert window.eeg_header_readout.text() == "CH 1-8/16 · 2p · 500 Hz"
             assert window.eeg_page_prev.isEnabled() is False
             assert window.eeg_page_next.isEnabled() is True
 
             window.eeg_page_next.click()
-            assert window.eeg_header_readout.text() == "CH 9-16/16 · 2p · 500 Hz"
             assert window.eeg_page_prev.isEnabled() is True
             assert window.eeg_page_next.isEnabled() is False
             assert window.eeg_plot.page_index == 1
 
             window.eeg_page_prev.click()
             assert window.eeg_plot.page_index == 0
-            assert window.eeg_header_readout.text() == "CH 1-8/16 · 2p · 500 Hz"
+
+            # panel headers carry titles/controls only — no readouts
+            assert not hasattr(window, "eeg_header_readout")
+            assert not hasattr(window, "cortex_header_readout")
+            assert window.cortex_scale.colormap
         finally:
             window.shutdown()
             window.close()
+
+
+class TestColorScaleBar:
+    def test_unnumbered_ramp_replaces_the_renderer_bar(self, qapp):
+        from PySide6.QtGui import QPixmap
+
+        from brain_sloreta.gui.widgets import ColorScaleBar
+
+        bar = ColorScaleBar("hot")
+        assert bar.colormap == "hot"
+        assert bar.n_stops >= 2
+        assert bar.width() < 200  # compact strip, not a panel-wide bar
+        pix = QPixmap(bar.size())
+        bar.render(pix)  # paint must not raise
 
 
 class TestLatestEegSlot:

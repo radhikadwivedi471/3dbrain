@@ -53,6 +53,7 @@ from brain_sloreta.visualization import (
 from brain_sloreta.gui.state import AppState, InvalidTransition, StateMachine
 from brain_sloreta.gui.widgets import (
     DARK_STYLESHEET,
+    ColorScaleBar,
     CortexHost,
     DevicePanel,
     EegPlotWidget,
@@ -136,7 +137,10 @@ class MainWindow(QMainWindow):
             reduction="rms",
             offscreen=False,
             views="dorsal",
-            colorbar=True,
+            # the panel header carries the compact unnumbered scale strip
+            # (ColorScaleBar); MNE's own scalar bar is far too wide and
+            # labels its ticks with numbers nobody reads here
+            colorbar=False,
             transparent=True,
             # latched on the first estimate: a stable scale with visible
             # gradation, instead of a per-frame min/max that flattens the
@@ -229,7 +233,6 @@ class MainWindow(QMainWindow):
         eeg_box = QVBoxLayout(self.eeg_panel)
         eeg_box.setContentsMargins(0, 0, 0, 0)
         eeg_box.setSpacing(0)
-        self._eeg_header_idle = True
         self.eeg_page_prev = QPushButton("◀")
         self.eeg_page_prev.setObjectName("pager")
         self.eeg_page_prev.setFixedHeight(16)
@@ -238,9 +241,8 @@ class MainWindow(QMainWindow):
         self.eeg_page_next.setObjectName("pager")
         self.eeg_page_next.setFixedHeight(16)
         self.eeg_page_next.setToolTip("Next page of channels")
-        eeg_header, self.eeg_header_readout = _panel_header(
+        eeg_header, _ = _panel_header(
             "EEG SIGNAL",
-            "AWAITING STREAM",
             trailing=(self.eeg_page_prev, self.eeg_page_next),
         )
         eeg_box.addWidget(eeg_header)
@@ -275,10 +277,10 @@ class MainWindow(QMainWindow):
             self.view_side_button.setChecked(True)
         else:
             self.view_top_button.setChecked(True)
-        cortex_header, self.cortex_header_readout = _panel_header(
+        self.cortex_scale = ColorScaleBar(self._viz_config.colormap)
+        cortex_header, _ = _panel_header(
             "SOURCE ESTIMATE · sLORETA",
-            "fsaverage · oct6",
-            trailing=(self.view_top_button, self.view_side_button),
+            trailing=(self.view_top_button, self.view_side_button, self.cortex_scale),
         )
         cortex_box.addWidget(cortex_header)
         self.cortex_host = CortexHost()
@@ -339,21 +341,10 @@ class MainWindow(QMainWindow):
         self._sync_pager()
 
     def _sync_pager(self) -> None:
-        """Refresh the channel-pager switches and the EEG panel readout."""
+        """Refresh the channel-pager switches."""
         plot = self.eeg_plot
         self.eeg_page_prev.setEnabled(plot.has_prev_page)
         self.eeg_page_next.setEnabled(plot.has_next_page)
-        self._refresh_eeg_header()
-
-    def _refresh_eeg_header(self) -> None:
-        """EEG panel readout: drawn channel page and sampling rate."""
-        plot = self.eeg_plot
-        if self._eeg_header_idle:
-            self.eeg_header_readout.setText("AWAITING STREAM")
-            return
-        self.eeg_header_readout.setText(
-            f"CH {plot.page_label} · {plot.n_pages}p · {plot.sfreq:g} Hz"
-        )
 
     def _set_cortex_view(self, view: str) -> None:
         """Switch the cortex camera (presentation only; no data changes)."""
@@ -481,9 +472,11 @@ class MainWindow(QMainWindow):
         else:
             self._set_detail_text(message)
         self.model_panel.set_status(ModelStatus.failed(message))
-        # the stream status line is the only always-visible text left:
-        # failures must land there, not just in the hidden detail drawer
-        self.stream_list.set_status(message, "error")
+        # there is no status line any more: the detail drawer is the only
+        # place a failure message can be read, so surface it on failure
+        if self.details_frame.isHidden():
+            self.details_frame.show()
+            self.details_button.setText("HIDE DETAILS")
         self._sync_actions()
 
     # ------------------------------------------------------------------
@@ -512,7 +505,6 @@ class MainWindow(QMainWindow):
             self._go(AppState.DISCONNECTED)
         if not self._go(AppState.DISCOVERING):
             return
-        self.stream_list.set_status("Discovering LSL streams…")
         worker = DiscoveryWorker(self)
         worker.found.connect(self._on_streams_found)
         worker.failed.connect(self._on_discovery_failed)
@@ -618,15 +610,9 @@ class MainWindow(QMainWindow):
             result.anatomy, result.sloreta, self._config
         )
         self.model_panel.set_status(status)
-        if status.n_sources:
-            self.cortex_header_readout.setText(
-                f"{status.anatomy} · {status.source_space} · "
-                f"{status.n_sources} src"
-            )
         self.eeg_plot.configure(
             list(result.probe_eeg.ch_names), float(result.probe_eeg.sfreq)
         )
-        self._eeg_header_idle = False
         self._sync_pager()
         self._go(
             AppState.READY,
@@ -778,9 +764,7 @@ class MainWindow(QMainWindow):
         self._connect_worker = None
         self._eeg_slot.clear()
         self._entry = None
-        self._eeg_header_idle = True
         self._sync_pager()
-        self.cortex_header_readout.setText("fsaverage · oct6")
 
     # ------------------------------------------------------------------
     # Run tick (GUI thread): visualization pump + EEG presentation
@@ -887,16 +871,16 @@ class MainWindow(QMainWindow):
 
 def _panel_header(
     title: str,
-    readout: str,
+    readout: str | None = None,
     trailing: QWidget | Sequence[QWidget] | None = None,
-) -> tuple[QFrame, QLabel]:
-    """Panel header bar: left title, optional controls, right readout.
+) -> tuple[QFrame, QLabel | None]:
+    """Panel header bar: left title, optional controls, optional readout.
 
-    ``trailing`` inserts one or more widgets (pager switches, toggles)
-    between the title and the readout label.
+    ``trailing`` inserts one or more widgets (pager switches, toggles,
+    colour scale) between the title and the right-hand readout.
 
-    Returns ``(frame, readout_label)`` so the caller can update the
-    right-hand status text later.
+    Returns ``(frame, readout_label)`` — ``readout_label`` is ``None``
+    when no readout was requested.
     """
     frame = QFrame()
     frame.setObjectName("panelHeader")
@@ -905,14 +889,16 @@ def _panel_header(
     box.setSpacing(6)
     label = QLabel(title)
     label.setObjectName("panelTitle")
-    value = QLabel(readout)
-    value.setObjectName("readout")
-    value.setAlignment(Qt.AlignmentFlag.AlignRight)
     box.addWidget(label, stretch=1)
     if trailing is not None:
         for widget in (trailing if isinstance(trailing, Sequence) else (trailing,)):
             box.addWidget(widget)
         box.addSpacing(4)
-    box.addWidget(value)
+    value: QLabel | None = None
+    if readout is not None:
+        value = QLabel(readout)
+        value.setObjectName("readout")
+        value.setAlignment(Qt.AlignmentFlag.AlignRight)
+        box.addWidget(value)
     frame.setFixedHeight(26)
     return frame, value
