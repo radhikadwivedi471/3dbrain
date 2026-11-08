@@ -9,12 +9,12 @@ system (orchestration only — no scientific code in the GUI). Per the
 master spec stop condition, work pauses here — no Phase 11 (no EXE
 packaging, no live hardware acquisition).
 
-`python -m pytest` — **340 passed, 0 failed, 0 errors, 0 skipped** (full
+`python -m pytest` — **342 passed, 0 failed, 0 errors, 0 skipped** (full
 suite, MNE 1.11.0, pylsl 1.18.1, PySide6 6.12.0, Python 3.11.9).
 Baselines: 395 passed at the Phase 10 baseline; 349 before Phase 10;
 338 before Phase 9.5; 309 after the repo-cleanup pass (see
 *Post-Phase-10 cleanup* below). The 395 → 309 reduction is that cleanup
-pass, not a loss of coverage; the improvement round below added 31.
+pass, not a loss of coverage; the improvement round below added 33.
 
 ### Post-Phase-10 cleanup (branch `phase9-visualization`)
 
@@ -39,12 +39,15 @@ A cleanup pass on top of the Phase 10 baseline:
   binds Qt to PySide6 like every other entry point; Qt thread joins can
   pump events during shutdown so a close during a run cannot hang.
 * **UI restyle** — the GUI was reworked from the soft dashed/pill look
-  to a lab-instrument / oscilloscope style: sharp panels, live config
-  header strip, per-panel header bars, an EEG graticule with channel
-  gutters and µV scales, time axis, and rectangular transport controls.
+  to a lab-instrument / oscilloscope style: sharp panels, per-panel
+  header bars, an EEG graticule with channel gutters and a time axis,
+  and rectangular transport controls. (The config header strip, µV
+  gutter labels, status row, state badge, diagnostics readout and
+  footer added here were later stripped back out by the improvement
+  round — see `c31a782` / `0790ec5`.)
 
 Real-data GUI validation: `examples/validate_phase10.py` — all 33
-checks passed (2026-11-07, log
+checks passed (2026-11-08, log
 `validation/phase10_validation_log.txt`, screenshot
 `validation/phase10_gui_run1.png`).
 
@@ -66,7 +69,8 @@ before every commit:
 * **`c31a782` GUI declutter** — the duplicated configuration readout
   (header strip repeated in the cortex header), the `TRANSPORT` label
   and the footer's sampling-rate text were removed; `Model:` /
-  `Device:` and the state message stay.
+  `Device:` and the state message were left in place (both gone in
+  `0790ec5`).
 * **`f8af66d` cortex surface + colour** — the viewer now renders the
   **pial** surface (gyri/sulci instead of the smooth inflated mesh) in
   the **dorsal** view by default, with **TOP / SIDE** camera toggles,
@@ -102,6 +106,21 @@ before every commit:
   `--chunk`), using the existing Phase 7 transport plus the
   publisher-side handshake. Verified end to end: 17580/17580 samples
   published, clean close, exit 0.
+* **`0790ec5` chrome removal** — every row that carried no information
+  was dropped so the data gets the height: the `BRAIN sLORETA` header
+  strip, the duplicated status message (`action_hint`, which said the
+  same thing as the stream status line), the `STATE ●` badge, the
+  `upd=… · sci=…` diagnostics readout and the `Model:` / `Device:`
+  footer. **START / STOP / DETAILS now live in the EEG source row**,
+  squeezed next to `DISCOVER / CONNECT / DISCONNECT`
+  (`StreamListWidget(..., trailing=...)`) instead of owning a row, and
+  the EEG channel gutter went 86 → 64 px with the `±N µV` label dropped
+  (channel names only). ~115 px of chrome returned to the two panels.
+  Failure text still has one always-visible home: `_fail()` writes the
+  error to the stream status line (`set_status(..., "error")`). Guard
+  tests added: `test_empty_chrome_is_gone`,
+  `test_transport_lives_in_the_source_row`. `test_gui_window.py`
+  22 → 24.
 
 ## Completed work
 
@@ -472,8 +491,9 @@ before every commit:
     presentation-only `LatestEegSlot` (latest-only, thread-safe) +
     `TappedSampleSource` forwards the *same* validated `CommonEEG`
     objects to the plot without touching the scientific path.
-  * Widgets (`gui/widgets.py`): professional dark theme, state badge,
-    LSL stream list (Refresh/Connect/Disconnect, non-EEG rows
+  * Widgets (`gui/widgets.py`): professional dark theme,
+    LSL stream list (Refresh/Connect/Disconnect with the transport and
+    details controls merged into its source row, non-EEG rows
     unselectable), Device Analyzer panel, model-status panel (READY
     only when objects actually exist — never hard-coded), a bounded
     QPainter live-EEG plot (≤8 evenly spaced channels, 5 s window, no
@@ -502,7 +522,7 @@ before every commit:
     shutdown (workers finished, inlet released, no `sloreta-realtime`
     thread, stream removed), GUI screenshot.
   * Tests: `test_gui_state.py` (**28**, pure transition-table coverage)
-    + `test_gui_window.py` (**22** — fake-worker unit tests for
+    + `test_gui_window.py` (**24** — fake-worker unit tests for
     discovery/connect/start-stop/error/reset/shutdown/persistent-viewer
     reuse, widget-level EEG plot/slot tests, channel paging, cortex
     camera toggles, and one real-data
@@ -510,7 +530,7 @@ before every commit:
     production connect/engine/viewer path asserting real estimates,
     cortex renders, in-place updates and GUI-thread-only rendering).
 
-## Test inventory (full suite = 340)
+## Test inventory (full suite = 342)
 
 | Module | Tests | Covers |
 |---|---|---|
@@ -527,7 +547,7 @@ before every commit:
 | `test_visualization.py` | 69 | Phase 9: exact vertex mapping, both hemispheres, dims/non-finite, lifecycle/state recovery, single Brain, latest-only bridge, GUI-thread rendering, timing isolation, science/acquisition isolation; improvement round: `clim` contract, percentile latching, camera views |
 | `test_phase9_5_performance.py` | 11 | Phase 9.5: engine-queue draining/memory release, bounded latest-only consumer, in-place update path (no legacy redraw cycle), bitwise legacy-vs-in-place equality, thread enforcement, clean close |
 | `test_gui_state.py` | 28 | Phase 10: transition table coverage — legal walks, illegal START/duplicate START/busy DISCONNECT, STOP cycles, ERROR from every state, observer/history/predicates |
-| `test_gui_window.py` | 22 | Phase 10: MainWindow with fake workers/engine (discovery/connect/ERROR/start-stop/shutdown/persistent viewer), EEG plot/slot widgets, EEG paging, camera toggles, real-data replay integration (production path) |
+| `test_gui_window.py` | 24 | Phase 10: MainWindow with fake workers/engine (discovery/connect/ERROR/start-stop/shutdown/persistent viewer), EEG plot/slot widgets, EEG paging, camera toggles, chrome-removal/transport-row guards, real-data replay integration (production path) |
 | `test_model_anatomy.py` | 9 | fsaverage, BEM, oct6 source space |
 | `test_logging.py` | 3 | logging setup |
 
