@@ -1,8 +1,8 @@
 Phase 10 PySide6 GUI real-data end-to-end validation
-generated_utc: 2026-11-06T12:20:02.191528+00:00
+generated_utc: 2026-11-07T15:10:56.800684+00:00
 recording: eyeblinknishant (32 ch, 500 Hz)
 replay segment: samples 1000:18000
-LSL replay outlet started: phase10-validation-cc20e5fda6a2 (speed=1.0, handshake attempts=1)
+LSL replay outlet started: phase10-validation-6bef865da590 (speed=1.0, handshake attempts=1)
 state: DISCOVERING (refresh)…
   discovered streams: [('BrainVision-EEG-Replay', 32, 500.0)]
 state: CONNECTING → ANALYZING DEVICE → PREPARING MODEL …
@@ -57,5 +57,5 @@ checks
   stream_removed: True
 
 real-data validation through GUI (no synthetic EEG): True
-duration_s: 18.1
+duration_s: 18.7
 all checks passed: True

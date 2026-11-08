@@ -9,11 +9,12 @@ system (orchestration only — no scientific code in the GUI). Per the
 master spec stop condition, work pauses here — no Phase 11 (no EXE
 packaging, no live hardware acquisition).
 
-`python -m pytest` — **309 passed, 0 failed, 0 errors, 0 skipped** (full
+`python -m pytest` — **340 passed, 0 failed, 0 errors, 0 skipped** (full
 suite, MNE 1.11.0, pylsl 1.18.1, PySide6 6.12.0, Python 3.11.9).
 Baselines: 395 passed at the Phase 10 baseline; 349 before Phase 10;
-338 before Phase 9.5. The 395 → 309 reduction is the repo-cleanup pass
-(see *Post-Phase-10 cleanup* below), not a loss of coverage.
+338 before Phase 9.5; 309 after the repo-cleanup pass (see
+*Post-Phase-10 cleanup* below). The 395 → 309 reduction is that cleanup
+pass, not a loss of coverage; the improvement round below added 31.
 
 ### Post-Phase-10 cleanup (branch `phase9-visualization`)
 
@@ -43,9 +44,64 @@ A cleanup pass on top of the Phase 10 baseline:
   gutters and µV scales, time axis, and rectangular transport controls.
 
 Real-data GUI validation: `examples/validate_phase10.py` — all 33
-checks passed (2026-11-04, log
+checks passed (2026-11-07, log
 `validation/phase10_validation_log.txt`, screenshot
 `validation/phase10_gui_run1.png`).
+
+### Improvement round (2026-11-07 – 2026-11-08)
+
+Six stages on top of the cleanup, one commit each, full suite green
+before every commit:
+
+* **`f203695` fsaverage path** — `fetch_fsaverage_subjects_dir()` prefers
+  the bundled `<project>/data/mne/MNE-fsaverage-data` copy and only
+  calls `mne.datasets.fetch_fsaverage()` when `fsaverage/bem` is
+  missing; the fetcher's machine-wide `SUBJECTS_DIR` write is therefore
+  avoided. Cache hit verified (`prepare_anatomy(use_cache=True)`).
+* **`7c2d81b` EEG paging** — the EEG panel shows **8 channels per page**
+  (contiguous, display-only: nothing is filtered, decimated or
+  reordered) with `◀ ▶` pager buttons and a `CH 1-8/32 · 4p · 500 Hz`
+  header readout; the plot's ring buffer is reused, so a page switch
+  costs no allocation. 32-ch recordings are fully browsable.
+* **`c31a782` GUI declutter** — the duplicated configuration readout
+  (header strip repeated in the cortex header), the `TRANSPORT` label
+  and the footer's sampling-rate text were removed; `Model:` /
+  `Device:` and the state message stay.
+* **`f8af66d` cortex surface + colour** — the viewer now renders the
+  **pial** surface (gyri/sulci instead of the smooth inflated mesh) in
+  the **dorsal** view by default, with **TOP / SIDE** camera toggles,
+  a visible **colour bar** and **`transparent=True`** so values below
+  the low limit are not painted as if they were signal. Colour limits
+  are **latched percentiles `[10, 60, 99.5]`** computed once from the
+  first displayed estimate (`VisualizationConfig.clim`,
+  `parse_clim()` / `_percentile_limits()`), so the scale no longer
+  jumps between frames.
+* **`47eae76` inverse prepare-once** — `SloretaEngine` derives the
+  inverse operator once at construction (exactly the arguments
+  `apply_inverse()` would pass: `nave`, `lambda2`, `method`,
+  `method_params=None`, `copy="non-src"`) and every window runs with
+  `prepared=True`. MNE's default re-ran that derivation per window —
+  noise-covariance rescaling, regularized inverse, whitener and the
+  Python-loop sLORETA `noisenorm`. `nave`/`lambda2`/`method` are
+  constant, so the derivation is identical; `prepared=False` on the
+  same operator reproduces the output **bit for bit** (tested), and a
+  preparation failure falls back to the old path with a warning.
+  Measured on this machine (18×1000 window, 25 interleaved runs,
+  median): **358.6 ms → 271.8 ms per `estimate_window()` — 1.32×,
+  −86.8 ms**; in the Phase 9 pipeline `apply_inverse` is the sLORETA
+  cost, so the scientific stage shrinks by roughly a quarter.
+* **Stage 6 validation** — `examples/validate_phase10.py` re-run after
+  the round: **33/33 checks passed** (18.7 s) with the new surface,
+  colour bar, TOP/SIDE toggles, EEG pager and decluttered header
+  (screenshot above). `tests/test_visualization.py` 45 → 69,
+  `test_sloreta.py` 18 → 21, `test_gui_window.py` 18 → 22.
+* **`94082bb` stream publisher** — `examples/stream_recording.py`
+  publishes the reference recording as a live LSL EEG stream for the
+  GUI (standalone, no Qt; `--minutes` tiles the 37 s segment so one
+  long-lived outlet keeps the inlet valid, `--speed`, `--start`,
+  `--chunk`), using the existing Phase 7 transport plus the
+  publisher-side handshake. Verified end to end: 17580/17580 samples
+  published, clean close, exit 0.
 
 ## Completed work
 
@@ -95,10 +151,13 @@ checks passed (2026-11-04, log
       depth, loose, noise_cov, bads
     - cache write/read via `mne.minimum_norm.{write,read}_inverse_operator`
       with verified `meta.json`; cache hit round-trip tested
-  * `SloretaEngine.estimate_window()`: prepared inverse → `EvokedArray` →
-    projector applied → `apply_inverse(method="sLORETA", pick_ori=None)`;
-    MNE computes sLORETA noise normalization at apply time
-    (`noise_weight = reginv * sqrt(1 + sing²/λ²)`); rejects wrong shape,
+  * `SloretaEngine.estimate_window()`: `EvokedArray` → projector applied →
+    `apply_inverse(method="sLORETA", pick_ori=None, prepared=...)`; the
+    inverse operator is prepared **once** in `SloretaEngine.__init__`
+    (`prepare_inverse_operator` with the same arguments `apply_inverse`
+    passes) and reused for every window, with `prepared=False` as a
+    logged fallback; MNE computes sLORETA noise normalization at apply
+    time (`noise_weight = reginv * sqrt(1 + sing²/λ²)`); rejects wrong shape,
     non-finite, and <2-sample windows with `SloretaError`; channel order
     is never reordered (test: swapping two rows changes the estimate)
   * `preprocess_window()`: `mne.filter.filter_data` (zero-phase FIR,
@@ -109,7 +168,7 @@ checks passed (2026-11-04, log
     the lead field, recovered by sLORETA at **2.69 mm** localization error
     (threshold ≤15 mm) with temporal envelope correlation **1.0000**
     (threshold >0.8)
-  * Tests: `test_inverse.py` (9), `test_sloreta.py` (18),
+  * Tests: `test_inverse.py` (9), `test_sloreta.py` (21),
     `test_fingerprints.py` (16), `test_forward.py` (10)
 * Phase 6 — Recorded-EEG validation on the project's local BrainVision
   data (`recordings.py`, `tests/test_recorded_eeg.py`,
@@ -330,7 +389,7 @@ checks passed (2026-11-04, log
     cadence (~0.7 s) the newest-only viewer intentionally drops
     superseded frames instead of falling behind — displayed frames are
     always the newest estimate.
-  * Tests: `test_visualization.py` (**45**) — init/local-subjects/no
+  * Tests: `test_visualization.py` (**69**) — init/local-subjects/no
     network, both hemispheres receiving data, exact vertex mapping
     (source rows vs anatomical positions, real estimate, mismatched/
     reversed/permuted/wrong-shape rejection), dimension and non-finite
@@ -339,7 +398,8 @@ checks passed (2026-11-04, log
     isolation from science/acquisition (no SloretaEngine/preprocess/
     model builders/LSL/recording imports), bridge latest-only,
     worker-thread non-rendering, foreign-thread rejection, error
-    results ignored, latency recording and close semantics
+    results ignored, latency recording and close semantics, `clim`
+    contract and percentile latching, `show_view` camera switching
   * Note: in the validation script the engine stops only when the
     driver calls `stop()` (Phase 8 behavior); the driver therefore
     exits its pump loop as soon as all expected windows were produced
@@ -442,14 +502,15 @@ checks passed (2026-11-04, log
     shutdown (workers finished, inlet released, no `sloreta-realtime`
     thread, stream removed), GUI screenshot.
   * Tests: `test_gui_state.py` (**28**, pure transition-table coverage)
-    + `test_gui_window.py` (**18** — fake-worker unit tests for
+    + `test_gui_window.py` (**22** — fake-worker unit tests for
     discovery/connect/start-stop/error/reset/shutdown/persistent-viewer
-    reuse, widget-level EEG plot/slot tests, and one real-data
+    reuse, widget-level EEG plot/slot tests, channel paging, cortex
+    camera toggles, and one real-data
     integration test replaying `eyeblinknishant` through the
     production connect/engine/viewer path asserting real estimates,
     cortex renders, in-place updates and GUI-thread-only rendering).
 
-## Test inventory (full suite = 309)
+## Test inventory (full suite = 340)
 
 | Module | Tests | Covers |
 |---|---|---|
@@ -459,14 +520,14 @@ checks passed (2026-11-04, log
 | `test_fingerprints.py` | 16 | fingerprint stability/invalidation, cache meta |
 | `test_forward.py` | 10 | forward build, lead field, cache round-trip |
 | `test_inverse.py` | 9 | inverse operator, cache, fingerprint invalidation |
-| `test_sloreta.py` | 18 | engine contract, preprocessing, round-trip |
+| `test_sloreta.py` | 21 | engine contract, preprocessing, round-trip, prepared-once vs per-window equivalence |
 | `test_recorded_eeg.py` | 22 | Phase 6: reference-recording load/metadata/analyzer/pipeline/window sweep/stability/timing (was 84 on 7 recordings) |
 | `test_lsl_replay.py` | 36 | Phase 7: LSL metadata/discovery/round-trip/cadence/sLORETA-similarity/lifecycle/receiver validation (was 60 on 7 recordings) |
 | `test_realtime.py` | 27 | Phase 8: rolling buffer, +125 schedule, catch-up, preprocessing context, engine loop, state machine, timing/stats, LSL integration |
-| `test_visualization.py` | 45 | Phase 9: exact vertex mapping, both hemispheres, dims/non-finite, lifecycle/state recovery, single Brain, latest-only bridge, GUI-thread rendering, timing isolation, science/acquisition isolation |
+| `test_visualization.py` | 69 | Phase 9: exact vertex mapping, both hemispheres, dims/non-finite, lifecycle/state recovery, single Brain, latest-only bridge, GUI-thread rendering, timing isolation, science/acquisition isolation; improvement round: `clim` contract, percentile latching, camera views |
 | `test_phase9_5_performance.py` | 11 | Phase 9.5: engine-queue draining/memory release, bounded latest-only consumer, in-place update path (no legacy redraw cycle), bitwise legacy-vs-in-place equality, thread enforcement, clean close |
 | `test_gui_state.py` | 28 | Phase 10: transition table coverage — legal walks, illegal START/duplicate START/busy DISCONNECT, STOP cycles, ERROR from every state, observer/history/predicates |
-| `test_gui_window.py` | 18 | Phase 10: MainWindow with fake workers/engine (discovery/connect/ERROR/start-stop/shutdown/persistent viewer), EEG plot/slot widgets, real-data replay integration (production path) |
+| `test_gui_window.py` | 22 | Phase 10: MainWindow with fake workers/engine (discovery/connect/ERROR/start-stop/shutdown/persistent viewer), EEG plot/slot widgets, EEG paging, camera toggles, real-data replay integration (production path) |
 | `test_model_anatomy.py` | 9 | fsaverage, BEM, oct6 source space |
 | `test_logging.py` | 3 | logging setup |
 
