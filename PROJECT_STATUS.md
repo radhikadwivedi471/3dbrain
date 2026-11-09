@@ -140,8 +140,8 @@ before every commit:
   sampled through matplotlib with `low` / `high` end labels and no
    numbers. Tests: `test_gui_window.py` 24 → 25
    (`TestColorScaleBar`), paging tests reworked for a 40-ch montage.
-* **Cleanup pass — dead code, duplicates, portability** — everything
-  that existed but was never read is gone: `DeviceValidationError`,
+* **`a85e920` cleanup pass — dead code, duplicates, portability** —
+  everything that existed but was never read is gone: `DeviceValidationError`,
   `bandpass_filter_epochs_or_raw()`, the three unused
   `RealtimeStats` means (`mean_preprocess_s` / `mean_sloreta_s` /
   `mean_end_to_end_s`, plus their six never-read sum/max fields and the
