@@ -162,6 +162,24 @@ before every commit:
   **committed (2.4 MB)** so a fresh clone runs the recorded-data tests
   instead of silently skipping them. Suite **343 passed**; Phase 10
   validation **33/33** (21.6 s, 2026-11-09).
+* **Local streaming recordings — jaw clenching + walking** —
+  `jawclenchingnishant` (2.1 MB, 32.0 s) and `Yug_Dev_D1_walking`
+  (23.4 MB, 365 s) restored from the Recycle Bin into `eeg data/` and
+  kept **local-only** (already gitignored; only `eyeblinknishant` ships
+  with the repo). Both are 32 ch @ 500 Hz standard_1020 like the
+  reference, so the Device Analyzer passes unchanged and the forward /
+  inverse **cache fingerprints hit** — no model rebuild on connect. LSL
+  streaming needed no code change:
+  `python examples\stream_recording.py --recording <name>` (plus
+  `--start/--minutes/--speed/--chunk`; `source_id` defaults to
+  `brainvision-replay:<recording>`), one publisher at a time. The only
+  test touched: `test_single_reference_recording_found` →
+  `test_reference_recording_found` (the reference must be *present*, not
+  the only one); every test still loads `eyeblinknishant` only. Verified
+  2026-11-09: **343 passed**, both recordings discovered with complete
+  triplets, smoke-streamed (15020 / 181630 samples, exit 0) and run
+  through analyze + prepare_recorded_pipeline (analyzer ok, engine
+  ready).
 
 
 ## Completed work

@@ -68,7 +68,10 @@ Tests are organized as:
 Every test and validation driver runs against the single reference
 recording `eeg data/eyeblinknishant.*`, which is committed with the
 repository, so a fresh clone runs the recorded-data tests instead of
-skipping them.
+skipping them. Other recordings may sit in `eeg data/` for manual use —
+they are ignored by git and never loaded by the tests — and are streamed
+with `python examples\stream_recording.py --recording <name>`
+(`python examples\stream_recording.py --help` lists the options).
 
 ## Project layout
 

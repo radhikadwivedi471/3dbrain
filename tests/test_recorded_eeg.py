@@ -43,8 +43,10 @@ EXPECTED_CH_NAMES = (
     "F4", "F8", "Fp2",
 )
 
-#: The suite runs against exactly one recording (project decision:
-#: every test and validation driver uses ``eyeblinknishant`` only).
+#: The suite runs against the reference recording only (project decision:
+#: every test and validation driver uses ``eyeblinknishant``). Extra
+#: recordings may sit in ``eeg data/`` for manual LSL streaming; they are
+#: discovered and triplet-checked below but never loaded by the tests.
 EXPECTED_RECORDING_NAMES = frozenset({"eyeblinknishant"})
 
 WINDOW_SAMPLES = 1000  # 2 s @ 500 Hz (config.window_samples)
@@ -93,8 +95,9 @@ def pipeline(device_report, anatomy, config):
 
 
 class TestDiscovery:
-    def test_single_reference_recording_found(self) -> None:
-        assert set(RECORDING_NAMES) == EXPECTED_RECORDING_NAMES
+    def test_reference_recording_found(self) -> None:
+        missing = EXPECTED_RECORDING_NAMES - set(RECORDING_NAMES)
+        assert not missing, f"reference recording(s) missing: {sorted(missing)}"
 
     def test_complete_triplets(self) -> None:
         for rec in RECORDINGS:
