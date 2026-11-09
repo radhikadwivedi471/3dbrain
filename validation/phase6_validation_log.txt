@@ -1,76 +1,22 @@
 Phase 6 recorded-EEG validation
-generated_utc: 2026-11-01T16:17:30.752538+00:00
+generated_utc: 2026-11-09T06:34:46.889016+00:00
 config: sfreq=500.0, window=2.0s, update=0.25s, method=sLORETA, lambda2=0.111111, noise_cov=adhoc
 
-recordings found: 7
+recordings used: 1
   - eyeblinknishant: eyeblinknishant.vhdr (2,378,240 bytes, 2.4 MB), triplet complete: True
-  - jawclenchingnishant: jawclenchingnishant.vhdr (2,050,560 bytes, 2.1 MB), triplet complete: True
-  - nishant2tratak18: nishant2tratak18.vhdr (14,234,880 bytes, 14.2 MB), triplet complete: True
-  - Yug_Dev_D1_baseline: Yug_Dev_D1_baseline.vhdr (39,247,360 bytes, 39.2 MB), triplet complete: True
-  - Yug_Dev_D1_baseline_Standing: Yug_Dev_D1_baseline_Standing.vhdr (35,020,800 bytes, 35.0 MB), triplet complete: True
-  - Yug_Dev_D1_Loading_Unloading_1: Yug_Dev_D1_Loading_Unloading_1.vhdr (11,861,760 bytes, 11.9 MB), triplet complete: True
-  - Yug_Dev_D1_walking: Yug_Dev_D1_walking.vhdr (23,376,640 bytes, 23.4 MB), triplet complete: True
 
 model: 32 channels -> sLORETA engine ready (avg-ref analysis, standard_1020 fallback geometry)
 
 [eyeblinknishant]
   sfreq=500 Hz, channels=32, duration=37.2 s, reference='unknown'
   analyzer: ok=True, warnings=['recording reference is unknown; document it before interpreting source estimates.']
-  window @    1.00 s: shape=(8196, 1000), peak|src|=431, finite=True, preprocess+sLORETA=689 ms
-  window @   18.58 s: shape=(8196, 1000), peak|src|=303, finite=True, preprocess+sLORETA=595 ms
-  window @   34.16 s: shape=(8196, 1000), peak|src|=351, finite=True, preprocess+sLORETA=552 ms
+  window @    1.00 s: shape=(8196, 1000), peak|src|=431, finite=True, preprocess+sLORETA=624 ms
+  window @   18.58 s: shape=(8196, 1000), peak|src|=303, finite=True, preprocess+sLORETA=409 ms
+  window @   34.16 s: shape=(8196, 1000), peak|src|=351, finite=True, preprocess+sLORETA=391 ms
   stability (consecutive-window map corr): min=0.9915, max=0.9993
-
-[jawclenchingnishant]
-  sfreq=500 Hz, channels=32, duration=32.0 s, reference='unknown'
-  analyzer: ok=True, warnings=['recording reference is unknown; document it before interpreting source estimates.']
-  window @    1.00 s: shape=(8196, 1000), peak|src|=428, finite=True, preprocess+sLORETA=533 ms
-  window @   16.02 s: shape=(8196, 1000), peak|src|=502, finite=True, preprocess+sLORETA=538 ms
-  window @   29.04 s: shape=(8196, 1000), peak|src|=253, finite=True, preprocess+sLORETA=542 ms
-  stability (consecutive-window map corr): min=0.5133, max=0.9210
-
-[nishant2tratak18]
-  sfreq=500 Hz, channels=32, duration=222.4 s, reference='unknown'
-  analyzer: ok=True, warnings=['recording reference is unknown; document it before interpreting source estimates.']
-  window @    1.00 s: shape=(8196, 1000), peak|src|=59.7, finite=True, preprocess+sLORETA=539 ms
-  window @  111.21 s: shape=(8196, 1000), peak|src|=58.7, finite=True, preprocess+sLORETA=545 ms
-  window @  219.42 s: shape=(8196, 1000), peak|src|=76.2, finite=True, preprocess+sLORETA=541 ms
-  stability (consecutive-window map corr): min=0.9100, max=0.9676
-
-[Yug_Dev_D1_baseline]
-  sfreq=500 Hz, channels=32, duration=613.2 s, reference='unknown'
-  analyzer: ok=True, warnings=['recording reference is unknown; document it before interpreting source estimates.']
-  window @    1.00 s: shape=(8196, 1000), peak|src|=129, finite=True, preprocess+sLORETA=542 ms
-  window @  306.62 s: shape=(8196, 1000), peak|src|=548, finite=True, preprocess+sLORETA=571 ms
-  window @  610.24 s: shape=(8196, 1000), peak|src|=145, finite=True, preprocess+sLORETA=557 ms
-  stability (consecutive-window map corr): min=0.9461, max=0.9936
-
-[Yug_Dev_D1_baseline_Standing]
-  sfreq=500 Hz, channels=32, duration=547.2 s, reference='unknown'
-  analyzer: ok=True, warnings=['recording reference is unknown; document it before interpreting source estimates.']
-  window @    1.00 s: shape=(8196, 1000), peak|src|=308, finite=True, preprocess+sLORETA=581 ms
-  window @  273.60 s: shape=(8196, 1000), peak|src|=390, finite=True, preprocess+sLORETA=562 ms
-  window @  544.20 s: shape=(8196, 1000), peak|src|=218, finite=True, preprocess+sLORETA=580 ms
-  stability (consecutive-window map corr): min=0.9979, max=0.9980
-
-[Yug_Dev_D1_Loading_Unloading_1]
-  sfreq=500 Hz, channels=32, duration=185.3 s, reference='unknown'
-  analyzer: ok=True, warnings=['recording reference is unknown; document it before interpreting source estimates.']
-  window @    1.00 s: shape=(8196, 1000), peak|src|=205, finite=True, preprocess+sLORETA=558 ms
-  window @   92.67 s: shape=(8196, 1000), peak|src|=575, finite=True, preprocess+sLORETA=504 ms
-  window @  182.34 s: shape=(8196, 1000), peak|src|=414, finite=True, preprocess+sLORETA=606 ms
-  stability (consecutive-window map corr): min=0.9758, max=0.9986
-
-[Yug_Dev_D1_walking]
-  sfreq=500 Hz, channels=32, duration=365.3 s, reference='unknown'
-  analyzer: ok=True, warnings=['recording reference is unknown; document it before interpreting source estimates.']
-  window @    1.00 s: shape=(8196, 1000), peak|src|=434, finite=True, preprocess+sLORETA=554 ms
-  window @  182.63 s: shape=(8196, 1000), peak|src|=124, finite=True, preprocess+sLORETA=565 ms
-  window @  362.26 s: shape=(8196, 1000), peak|src|=461, finite=True, preprocess+sLORETA=566 ms
-  stability (consecutive-window map corr): min=0.8305, max=0.9384
 
 summary
   all windows finite: True
-  per-window preprocess+sLORETA: mean=563 ms, max=689 ms (window budget 2000 ms)
+  per-window preprocess+sLORETA: mean=475 ms, max=624 ms (window budget 2000 ms)
   NOTE: real recordings provide no cortical ground truth; this log validates pipeline correctness/stability only, not accuracy.
   NOTE: hardware reference unknown -> average-reference analysis (documented Phase 6 decision).

@@ -19,7 +19,7 @@ before the process exits.
 Writes a raw per-update log plus aggregates to
 ``validation/phase9_profiling_log.txt``.
 
-Usage (from ``D:\\3dbrain``)::
+Usage (from the project root)::
 
     python examples/profile_phase9.py
 """
@@ -34,13 +34,8 @@ import tracemalloc
 import uuid
 from ctypes import wintypes
 from dataclasses import dataclass, field
-from pathlib import Path
 
-import numpy as np
-
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-if str(PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(PROJECT_ROOT))
+from _common import Log, REFERENCE_RECORDING, VALIDATION_DIR  # noqa: E402
 
 import brain_sloreta.model as model_mod
 import brain_sloreta.sloreta as sloreta_mod
@@ -74,18 +69,13 @@ UPDATE_N = 125
 N_WINDOWS = 12          # >= 10 source updates per repetition
 N_REPETITIONS = 3
 REPLAY_SPEED = 1.0
-RECORDING_NAME = "eyeblinknishant"
+RECORDING_NAME = REFERENCE_RECORDING
 SEGMENT_START = 500
 DEADLINE_S = 240.0
 
-LOG_PATH = PROJECT_ROOT / "validation" / "phase9_profiling_log.txt"
+LOG_PATH = VALIDATION_DIR / "phase9_profiling_log.txt"
 
-_lines: list[str] = []
-
-
-def log(message: str = "") -> None:
-    print(message)
-    _lines.append(message)
+log = Log(LOG_PATH)
 
 
 # ---------------------------------------------------------------------------
@@ -691,8 +681,7 @@ def main() -> int:
     finally:
         restore_wrappers()
         tracemalloc.stop()
-        LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
-        LOG_PATH.write_text("\n".join(_lines) + "\n", encoding="utf-8")
+        log.write()
         print(f"\nlog written: {LOG_PATH}")
 
     return 0

@@ -318,8 +318,6 @@ class VisualizationStats:
     n_errors: int = 0
     sum_update_s: float = 0.0
     max_update_s: float = 0.0
-    sum_total_s: float = 0.0
-    max_total_s: float = 0.0
     sum_latency_s: float = 0.0
     max_latency_s: float = 0.0
     last_timings: VisualizationTimings | None = None
@@ -327,10 +325,6 @@ class VisualizationStats:
     @property
     def mean_update_s(self) -> float:
         return self.sum_update_s / self.n_updates if self.n_updates else 0.0
-
-    @property
-    def mean_total_s(self) -> float:
-        return self.sum_total_s / self.n_updates if self.n_updates else 0.0
 
     @property
     def mean_latency_s(self) -> float:
@@ -719,8 +713,6 @@ class CortexViewer:
                 st.n_updates += 1
                 st.sum_update_s += update_s
                 st.max_update_s = max(st.max_update_s, update_s)
-                st.sum_total_s += total_s
-                st.max_total_s = max(st.max_total_s, total_s)
                 st.last_timings = timings
             return timings
         except Exception as exc:

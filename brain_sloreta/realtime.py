@@ -182,32 +182,14 @@ class RealtimeStats:
     windows_skipped: int = 0
     dropped_results: int = 0
     first_result_latency_s: float | None = None
-    sum_preprocess_s: float = 0.0
-    max_preprocess_s: float = 0.0
-    sum_sloreta_s: float = 0.0
-    max_sloreta_s: float = 0.0
     sum_total_scientific_s: float = 0.0
     max_total_scientific_s: float = 0.0
-    sum_end_to_end_s: float = 0.0
-    max_end_to_end_s: float = 0.0
-
-    @property
-    def mean_preprocess_s(self) -> float:
-        return self.sum_preprocess_s / self.n_updates if self.n_updates else 0.0
-
-    @property
-    def mean_sloreta_s(self) -> float:
-        return self.sum_sloreta_s / self.n_updates if self.n_updates else 0.0
 
     @property
     def mean_total_scientific_s(self) -> float:
         return (
             self.sum_total_scientific_s / self.n_updates if self.n_updates else 0.0
         )
-
-    @property
-    def mean_end_to_end_s(self) -> float:
-        return self.sum_end_to_end_s / self.n_updates if self.n_updates else 0.0
 
     def snapshot(self) -> "RealtimeStats":
         """Immutable copy of the current counters (safe to read cross-thread)."""
@@ -923,16 +905,10 @@ class RealtimeEngine:
         with self._lock:
             st = self._stats
             st.n_updates += 1
-            st.sum_preprocess_s += preprocess_s
-            st.max_preprocess_s = max(st.max_preprocess_s, preprocess_s)
-            st.sum_sloreta_s += sloreta_s
-            st.max_sloreta_s = max(st.max_sloreta_s, sloreta_s)
             st.sum_total_scientific_s += timings.total_scientific_s
             st.max_total_scientific_s = max(
                 st.max_total_scientific_s, timings.total_scientific_s
             )
-            st.sum_end_to_end_s += end_to_end_s
-            st.max_end_to_end_s = max(st.max_end_to_end_s, end_to_end_s)
             if seq == 0 and self._started_perf is not None:
                 st.first_result_latency_s = now - self._started_perf
 

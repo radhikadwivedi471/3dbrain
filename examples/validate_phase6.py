@@ -16,16 +16,12 @@ Usage (from the project root):
 
 from __future__ import annotations
 
-import sys
 import time
 from datetime import datetime, timezone
-from pathlib import Path
 
 import numpy as np
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-if str(PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(PROJECT_ROOT))
+from _common import Log, REFERENCE_RECORDING, VALIDATION_DIR  # noqa: E402
 
 from brain_sloreta.config import default_config  # noqa: E402
 from brain_sloreta.device import analyze_eeg  # noqa: E402
@@ -40,8 +36,7 @@ from brain_sloreta.recordings import (  # noqa: E402
 )
 from brain_sloreta.sloreta import preprocess_window  # noqa: E402
 
-LOG_DIR = PROJECT_ROOT / "validation"
-LOG_PATH = LOG_DIR / "phase6_validation_log.txt"
+LOG_PATH = VALIDATION_DIR / "phase6_validation_log.txt"
 
 WINDOW_SAMPLES = 1000
 UPDATE_SAMPLES = 125
@@ -50,11 +45,7 @@ UPDATE_SAMPLES = 125
 def main() -> int:
     setup_logging()
     config = default_config()
-    lines: list[str] = []
-
-    def log(msg: str = "") -> None:
-        lines.append(msg)
-        print(msg)
+    log = Log(LOG_PATH)
 
     log("Phase 6 recorded-EEG validation")
     log(f"generated_utc: {datetime.now(timezone.utc).isoformat()}")
@@ -65,10 +56,10 @@ def main() -> int:
 
     # Single-recording scope: every validation driver uses eyeblinknishant.
     recordings = [
-        r for r in discover_recordings() if r.name == "eyeblinknishant"
+        r for r in discover_recordings() if r.name == REFERENCE_RECORDING
     ]
     if not recordings:
-        log("FATAL: reference recording 'eyeblinknishant' not found.")
+        log(f"FATAL: reference recording {REFERENCE_RECORDING!r} not found.")
         return 1
 
     log(f"recordings used: {len(recordings)}")
@@ -156,8 +147,7 @@ def main() -> int:
     log("  NOTE: hardware reference unknown -> average-reference analysis "
         "(documented Phase 6 decision).")
 
-    LOG_DIR.mkdir(parents=True, exist_ok=True)
-    LOG_PATH.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    log.write()
     print(f"\nlog written: {LOG_PATH}")
     return 0 if all_finite else 1
 

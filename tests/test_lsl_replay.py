@@ -42,12 +42,11 @@ from brain_sloreta.logging_setup import get_logger
 from brain_sloreta.model import prepare_anatomy
 from brain_sloreta.recordings import (
     discover_recordings,
-    load_recording,
     prepare_recorded_pipeline,
-    recording_to_commoneeg,
     slice_commoneeg,
 )
 from brain_sloreta.sloreta import preprocess_window
+from recording_helpers import load_segment
 
 logger = get_logger("tests.lsl_replay")
 
@@ -102,22 +101,10 @@ def make_synth_eeg(seed: int = 7, **overrides: object) -> CommonEEG:
 # Real-recording fixtures (cached per session; read-only)
 # ---------------------------------------------------------------------------
 
-_SEGMENT_CACHE: dict[tuple[str, int, int], CommonEEG] = {}
-
 if RECORDINGS:
     RECORDING_SET = frozenset(RECORDING_NAMES)
 else:
     RECORDING_SET = frozenset()
-
-
-def _load_segment(name: str, start: int, n_samples: int) -> CommonEEG:
-    key = (name, start, n_samples)
-    if key not in _SEGMENT_CACHE:
-        rec = next(r for r in RECORDINGS if r.name == name)
-        raw = load_recording(rec.vhdr_path)
-        eeg = recording_to_commoneeg(raw, source_name=rec.name)
-        _SEGMENT_CACHE[key] = slice_commoneeg(eeg, start, n_samples)
-    return _SEGMENT_CACHE[key]
 
 
 @pytest.fixture(scope="module")
@@ -127,7 +114,7 @@ def sloreta_engine():
         pytest.skip("no local recordings")
     config = default_config()
     anatomy = prepare_anatomy(config)
-    eeg = _load_segment(RECORDING_NAMES[0], 0, CADENCE_SAMPLES)
+    eeg = load_segment(RECORDING_NAMES[0], 0, CADENCE_SAMPLES)
     report = analyze_eeg(eeg, config, montage_name="standard_1020")
     assert report.ok, report.issues
     engine, geometry = prepare_recorded_pipeline(anatomy, report, config)
@@ -237,7 +224,7 @@ class TestDiscovery:
 @pytest.mark.parametrize("rec_name", RECORDING_NAMES)
 class TestRecordingRoundTrip:
     def test_samples_survive_bit_exact(self, rec_name: str) -> None:
-        seg = _load_segment(rec_name, 500, SEGMENT_SAMPLES)
+        seg = load_segment(rec_name, 500, SEGMENT_SAMPLES)
         recv, replay_stats, _ = replay_and_receive(
             seg, source_id=_unique(f"rt-{rec_name}")
         )
@@ -252,7 +239,7 @@ class TestRecordingRoundTrip:
         )
 
     def test_commoneeg_metadata_preserved(self, rec_name: str) -> None:
-        seg = _load_segment(rec_name, 0, 1500)
+        seg = load_segment(rec_name, 0, 1500)
         recv, _, _ = replay_and_receive(
             seg, source_id=_unique(f"meta-{rec_name}")
         )
@@ -275,7 +262,7 @@ class TestRecordingRoundTrip:
             assert np.allclose(p1["nasion"], p2["nasion"], atol=1e-9)
 
     def test_effective_rate_and_timestamps(self, rec_name: str) -> None:
-        seg = _load_segment(rec_name, 1000, 1000)
+        seg = load_segment(rec_name, 1000, 1000)
         recv, _, recv_stats = replay_and_receive(
             seg, source_id=_unique(f"rate-{rec_name}")
         )
@@ -299,7 +286,7 @@ class TestSloretaThroughLsl:
         self, rec_name: str, sloreta_engine
     ) -> None:
         engine, _ = sloreta_engine
-        seg = _load_segment(rec_name, 500, CADENCE_SAMPLES)
+        seg = load_segment(rec_name, 500, CADENCE_SAMPLES)
         recv, _, _ = replay_and_receive(
             seg, source_id=_unique(f"stc-{rec_name}")
         )
@@ -333,7 +320,7 @@ class TestSloretaThroughLsl:
 @pytest.mark.skipif(not RECORDINGS, reason="no local recordings")
 class TestRealtimeCadence:
     def test_nominal_cadence_replay(self) -> None:
-        seg = _load_segment("eyeblinknishant", 500, CADENCE_SAMPLES)
+        seg = load_segment("eyeblinknishant", 500, CADENCE_SAMPLES)
         nominal = CADENCE_SAMPLES / seg.sfreq
         t0 = time.perf_counter()
         recv, replay_stats, recv_stats = replay_and_receive(

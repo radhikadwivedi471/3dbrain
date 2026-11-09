@@ -32,10 +32,6 @@ MIN_EEG_CHANNELS: int = 8
 SFREQ_TOLERANCE: float = 0.05
 
 
-class DeviceValidationError(RuntimeError):
-    """Raised when the EEG setup cannot be validated for source localization."""
-
-
 @dataclass(frozen=True)
 class ElectrodeGeometry:
     """Validated electrode geometry ready for forward-model computation.

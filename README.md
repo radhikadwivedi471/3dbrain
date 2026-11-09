@@ -41,7 +41,9 @@ pip install -r requirements.txt
 ```
 
 The first model preparation downloads the MNE `fsaverage` template once; after
-that the application runs offline.
+that the application runs offline. Every path is derived from the project's
+own location, so the clone can live anywhere on disk — there are no
+machine-specific paths in the code.
 
 ## Run
 
@@ -64,8 +66,9 @@ Tests are organized as:
 5. end-to-end tests
 
 Every test and validation driver runs against the single reference
-recording `eeg data/eyeblinknishant.vhdr`; drivers abort with a clear
-message if that recording is missing.
+recording `eeg data/eyeblinknishant.*`, which is committed with the
+repository, so a fresh clone runs the recorded-data tests instead of
+skipping them.
 
 ## Project layout
 

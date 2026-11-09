@@ -138,8 +138,31 @@ before every commit:
   (`colorbar=True`) — wide, with tick numbers nobody reads — is replaced
   by a **178 px `ColorScaleBar`** in the cortex header: the `hot` ramp
   sampled through matplotlib with `low` / `high` end labels and no
-  numbers. Tests: `test_gui_window.py` 24 → 25
-  (`TestColorScaleBar`), paging tests reworked for a 40-ch montage.
+   numbers. Tests: `test_gui_window.py` 24 → 25
+   (`TestColorScaleBar`), paging tests reworked for a 40-ch montage.
+* **Cleanup pass — dead code, duplicates, portability** — everything
+  that existed but was never read is gone: `DeviceValidationError`,
+  `bandpass_filter_epochs_or_raw()`, the three unused
+  `RealtimeStats` means (`mean_preprocess_s` / `mean_sloreta_s` /
+  `mean_end_to_end_s`, plus their six never-read sum/max fields and the
+  engine-side accumulation), `VisualizationStats.mean_total_s` (and its
+  `sum_total_s`/`max_total_s`), the `MainWindow.state_changed` signal
+  with `_detail_text` / `_set_detail_text` / the dead `detail` argument
+  of `_go()` (including every message string only it ever saw), and the
+  unused `readout` parameter of `_panel_header()` with its `#readout`
+  QSS block. Duplicates: `tests/recording_helpers.py` replaces the three
+  copies of the find/load/slice recording helpers, and
+  `examples/_common.py` (project-root bootstrap, `Log`,
+  `VALIDATION_DIR`, `REFERENCE_RECORDING`) replaces the boilerplate all
+  seven drivers repeated; `sys.exit` → `raise SystemExit` is now
+  consistent. Portability: the code carries no machine-specific paths —
+  the `D:\3dbrain` strings left in the driver docstrings are generalized
+  to the project root — and
+  `.gitignore` keeps the reference recording triplet, which is
+  **committed (2.4 MB)** so a fresh clone runs the recorded-data tests
+  instead of silently skipping them. Suite **343 passed**; Phase 10
+  validation **33/33** (21.6 s, 2026-11-09).
+
 
 ## Completed work
 

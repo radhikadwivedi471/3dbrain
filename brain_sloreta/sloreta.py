@@ -241,21 +241,6 @@ def preprocess_window(
     return filtered
 
 
-def bandpass_filter_epochs_or_raw(
-    raw: mne.io.BaseRaw,
-    config: ScientificConfig | None = None,
-) -> mne.io.BaseRaw:
-    """Offline helper: bandpass-filter an entire Raw (validation pipelines)."""
-    config = config or default_config()
-    raw = raw.copy().filter(
-        l_freq=config.l_freq,
-        h_freq=config.h_freq,
-        fir_design="firwin",
-        verbose="error",
-    )
-    return raw
-
-
 def summarize_sources(source_window: SourceWindow) -> dict[str, float]:
     """Cheap summary statistics of one source window (for status/logging)."""
     data = source_window.data

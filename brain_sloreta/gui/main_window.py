@@ -28,7 +28,7 @@ import time
 from collections.abc import Sequence
 from typing import Any, Callable
 
-from PySide6.QtCore import QTimer, Qt, Signal
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -113,8 +113,6 @@ class MainWindow(QMainWindow):
         device name).
     """
 
-    state_changed = Signal(object, str)  # AppState, detail
-
     def __init__(
         self,
         config: ScientificConfig | None = None,
@@ -163,7 +161,6 @@ class MainWindow(QMainWindow):
         self._last_error = ""
 
         # -- state machine ------------------------------------------------
-        self._detail_text = ""
         self._machine = StateMachine(
             AppState.DISCONNECTED, on_transition=self._on_transition
         )
@@ -241,7 +238,7 @@ class MainWindow(QMainWindow):
         self.eeg_page_next.setObjectName("pager")
         self.eeg_page_next.setFixedHeight(16)
         self.eeg_page_next.setToolTip("Next page of channels")
-        eeg_header, _ = _panel_header(
+        eeg_header = _panel_header(
             "EEG SIGNAL",
             trailing=(self.eeg_page_prev, self.eeg_page_next),
         )
@@ -278,7 +275,7 @@ class MainWindow(QMainWindow):
         else:
             self.view_top_button.setChecked(True)
         self.cortex_scale = ColorScaleBar(self._viz_config.colormap)
-        cortex_header, _ = _panel_header(
+        cortex_header = _panel_header(
             "SOURCE ESTIMATE · sLORETA",
             trailing=(self.view_top_button, self.view_side_button, self.cortex_scale),
         )
@@ -407,7 +404,7 @@ class MainWindow(QMainWindow):
         """True while the run-tick QTimer is running (for tests)."""
         return self._run_timer.isActive()
 
-    def _go(self, target: AppState, detail: str = "") -> bool:
+    def _go(self, target: AppState) -> bool:
         """Request a transition; returns False when illegal (no crash)."""
         if not self._machine.can(target):
             logger.debug(
@@ -420,17 +417,11 @@ class MainWindow(QMainWindow):
         except InvalidTransition as exc:  # pragma: no cover - guarded by can()
             logger.error("Transition rejected: %s", exc)
             return False
-        if detail:
-            self._set_detail_text(detail)
-        self.state_changed.emit(self._machine.state, self._detail_text)
         return True
 
     def _on_transition(self, old: AppState, new: AppState) -> None:
         self._sync_actions()
         logger.info("State: %s -> %s", old.value, new.value)
-
-    def _set_detail_text(self, text: str) -> None:
-        self._detail_text = text
 
     def _sync_actions(self) -> None:
         state = self._machine.state
@@ -466,11 +457,8 @@ class MainWindow(QMainWindow):
                 engine.stop(timeout=10.0)
             except Exception as exc:  # noqa: BLE001 - best-effort stop
                 logger.error("Engine stop after failure also failed: %s", exc)
-        self._detail_text = message
         if self._machine.state is not AppState.ERROR:
-            self._go(AppState.ERROR, message)
-        else:
-            self._set_detail_text(message)
+            self._go(AppState.ERROR)
         self.model_panel.set_status(ModelStatus.failed(message))
         # there is no status line any more: the detail drawer is the only
         # place a failure message can be read, so surface it on failure
@@ -540,7 +528,7 @@ class MainWindow(QMainWindow):
         entry = self.stream_list.selected()
         if entry is None:
             return
-        if not self._go(AppState.CONNECTING, f"Connecting to {entry.name}…"):
+        if not self._go(AppState.CONNECTING):
             return
         if self._connect_worker is not None and self._connect_worker.isRunning():
             logger.debug("Connect worker already running; ignoring request.")
@@ -569,12 +557,7 @@ class MainWindow(QMainWindow):
             AppState.PREPARING,
             AppState.CONNECTING,
         ):
-            labels = {
-                AppState.CONNECTING: "Opening LSL stream…",
-                AppState.ANALYZING_DEVICE: "Analyzing device (Device Analyzer)…",
-                AppState.PREPARING: "Preparing model (forward/inverse/sLORETA)…",
-            }
-            self._go(stage, labels.get(stage, ""))
+            self._go(stage)
 
     def _on_connect_finished(self, result: object) -> None:
         if self._shutting_down:
@@ -614,11 +597,7 @@ class MainWindow(QMainWindow):
             list(result.probe_eeg.ch_names), float(result.probe_eeg.sfreq)
         )
         self._sync_pager()
-        self._go(
-            AppState.READY,
-            f"READY — {result.entry.name} "
-            f"({result.report.n_channels} ch @ {result.report.sfreq:g} Hz)",
-        )
+        self._go(AppState.READY)
 
     def _on_connect_failed(self, message: str) -> None:
         if self._shutting_down:
@@ -683,7 +662,7 @@ class MainWindow(QMainWindow):
             return
         self._engine = engine
         self.eeg_plot.clear()
-        self._go(AppState.RUNNING, "RUNNING — real-time sLORETA active.")
+        self._go(AppState.RUNNING)
         self._run_timer.start()
 
     def stop_acquisition(self) -> None:
@@ -693,11 +672,11 @@ class MainWindow(QMainWindow):
                 "STOP rejected (state=%s).", self._machine.state.value
             )
             return
-        self._go(AppState.STOPPING, "Stopping…")
+        self._go(AppState.STOPPING)
         self._run_timer.stop()
         engine = self._engine
         if engine is None:
-            self._go(AppState.READY, "READY (nothing was running).")
+            self._go(AppState.READY)
             return
         try:
             engine.stop(timeout=10.0)
@@ -714,7 +693,7 @@ class MainWindow(QMainWindow):
         if engine.error is not None:
             self._fail(f"Realtime loop failed: {engine.error!r}")
             return
-        self._go(AppState.READY, "READY — processing stopped.")
+        self._go(AppState.READY)
 
     # ------------------------------------------------------------------
     # Flow: disconnect / reset
@@ -729,7 +708,7 @@ class MainWindow(QMainWindow):
         state = self._machine.state
         if state is AppState.ERROR:
             self._reset_session()
-            self._go(AppState.DISCONNECTED, "Reset after error.")
+            self._go(AppState.DISCONNECTED)
             return
         if state is not AppState.READY:
             logger.debug(
@@ -738,7 +717,7 @@ class MainWindow(QMainWindow):
             return
         self._reset_session()
         self.device_panel.clear()
-        self._go(AppState.DISCONNECTED, "Disconnected.")
+        self._go(AppState.DISCONNECTED)
 
     def _reset_session(self) -> None:
         """Release engine/receiver/workers; keep the persistent viewer."""
@@ -871,16 +850,12 @@ class MainWindow(QMainWindow):
 
 def _panel_header(
     title: str,
-    readout: str | None = None,
     trailing: QWidget | Sequence[QWidget] | None = None,
-) -> tuple[QFrame, QLabel | None]:
-    """Panel header bar: left title, optional controls, optional readout.
+) -> QFrame:
+    """Panel header bar: left title with optional controls on the right.
 
     ``trailing`` inserts one or more widgets (pager switches, toggles,
-    colour scale) between the title and the right-hand readout.
-
-    Returns ``(frame, readout_label)`` — ``readout_label`` is ``None``
-    when no readout was requested.
+    colour scale) after the stretched title.
     """
     frame = QFrame()
     frame.setObjectName("panelHeader")
@@ -894,11 +869,5 @@ def _panel_header(
         for widget in (trailing if isinstance(trailing, Sequence) else (trailing,)):
             box.addWidget(widget)
         box.addSpacing(4)
-    value: QLabel | None = None
-    if readout is not None:
-        value = QLabel(readout)
-        value.setObjectName("readout")
-        value.setAlignment(Qt.AlignmentFlag.AlignRight)
-        box.addWidget(value)
     frame.setFixedHeight(26)
-    return frame, value
+    return frame

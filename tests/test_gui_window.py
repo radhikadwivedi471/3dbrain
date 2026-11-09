@@ -900,20 +900,9 @@ def replay_outlet():
         perform_handshake,
         resolve_replay_stream,
     )
-    from brain_sloreta.recordings import (
-        discover_recordings,
-        load_recording,
-        recording_to_commoneeg,
-        slice_commoneeg,
-    )
+    from recording_helpers import REFERENCE_RECORDING, load_segment
 
-    recs = discover_recordings()
-    rec = next((r for r in recs if r.name == "eyeblinknishant"), None)
-    if rec is None:
-        pytest.skip("eyeblinknishant recording not available")
-    raw = load_recording(rec.vhdr_path)
-    eeg = recording_to_commoneeg(raw, source_name=rec.name)
-    segment = slice_commoneeg(eeg, 1000, 10000)  # 20 s @ 500 Hz
+    segment = load_segment(REFERENCE_RECORDING, 1000, 10000)  # 20 s @ 500 Hz
 
     source_id = f"phase10-pytest-{uuid.uuid4().hex[:10]}"
     outlet = ReplayOutlet(segment, source_id=source_id, speed=1.0)
@@ -929,8 +918,8 @@ def replay_outlet():
         yield SimpleNamespace(
             outlet=outlet,
             source_id=source_id,
-            n_channels=eeg.n_channels,
-            sfreq=float(eeg.sfreq),
+            n_channels=segment.n_channels,
+            sfreq=float(segment.sfreq),
         )
     finally:
         outlet.close()

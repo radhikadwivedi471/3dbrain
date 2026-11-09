@@ -81,11 +81,6 @@ QLabel#panelTitle {
     font-size: 11px;
     font-weight: 700;
 }
-QLabel#readout {
-    color: #9fb0c3;
-    font-family: Consolas, "Cascadia Mono", "DejaVu Sans Mono", monospace;
-    font-size: 11px;
-}
 QLabel#dimLabel { color: #7d8a99; font-weight: 600; }
 QLabel#hint { color: #7d8a99; }
 QLabel#value { color: #d7dee7; }

@@ -2,7 +2,7 @@
 
 Uses ONLY local data and the existing Phase 8 scientific pipeline:
 
-    real BrainVision recording (D:\\3dbrain\\eeg data)
+    real BrainVision recording (the project's ``eeg data`` folder)
         → Device Analyzer (standard_1020 geometry)
         → cached fsaverage anatomy / forward / inverse
         → Phase 7 LSL replay transport
@@ -20,7 +20,7 @@ screenshots of the first and last updates, verifies both hemispheres and
 changing activity, then shuts everything down cleanly. A log is written to
 ``validation/phase9_validation_log.txt``.
 
-Usage (from the project root ``D:\\3dbrain``)::
+Usage (from the project root)::
 
     python examples/validate_phase9.py
 """
@@ -28,11 +28,9 @@ Usage (from the project root ``D:\\3dbrain``)::
 from __future__ import annotations
 
 import os
-import sys
 import time
 import uuid
 from datetime import datetime, timezone
-from pathlib import Path
 
 import numpy as np
 
@@ -40,9 +38,12 @@ import numpy as np
 # before the first qtpy import (brain_sloreta.visualization pulls it in).
 os.environ.setdefault("QT_API", "pyside6")
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-if str(PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(PROJECT_ROOT))
+from _common import (  # noqa: E402
+    Log,
+    PROJECT_ROOT,
+    REFERENCE_RECORDING,
+    VALIDATION_DIR,
+)
 
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
@@ -71,18 +72,13 @@ from brain_sloreta.visualization import (
     resolve_local_subjects_dir,
 )
 
-LOG_PATH = PROJECT_ROOT / "validation" / "phase9_5_validation_log.txt"
+LOG_PATH = VALIDATION_DIR / "phase9_5_validation_log.txt"
 WINDOW_N = 1000  # 2.0 s @ 500 Hz (locked)
 UPDATE_N = 125   # 0.25 s @ 500 Hz (locked)
 N_WINDOWS = 12   # >= 10 real-data visual updates (Phase 9.5)
-RECORDING_NAME = "eyeblinknishant"
+RECORDING_NAME = REFERENCE_RECORDING
 
-_lines: list[str] = []
-
-
-def log(message: str = "") -> None:
-    print(message)
-    _lines.append(message)
+log = Log(LOG_PATH)
 
 
 def main() -> int:
@@ -383,12 +379,11 @@ def main() -> int:
         finished = datetime.now(timezone.utc)
         log(f"duration_s: {(finished - started).total_seconds():.1f}")
         log(f"all checks passed: {all_ok}")
-        LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
-        LOG_PATH.write_text("\n".join(_lines) + "\n", encoding="utf-8")
+        log.write()
         print(f"\nlog written: {LOG_PATH}")
 
     return 0 if all_ok else 1
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

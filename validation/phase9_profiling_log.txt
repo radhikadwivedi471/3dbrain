@@ -2,71 +2,71 @@ Phase 9 performance profiling (measurement only, no optimization)
 locked parameters: sfreq=500 Hz, window=1000, step=125, windows/rep=12, reps=3
 recording: eyeblinknishant (D:\3dbrain\eeg data\eyeblinknishant.vhdr)
   32 channels, 500 Hz, 18580 samples
-source space: 8196 sources; prepared inverse setup 303 ms, prepare_inverse calls during setup: 1
-inverse operator identity: 0x27821517890 (reused)
+source space: 8196 sources; prepared inverse setup 270 ms, prepare_inverse calls during setup: 1
+inverse operator identity: 0x27eafac4d10 (reused)
 subjects_dir: D:\3dbrain\data\mne\MNE-fsaverage-data
 
 --- repetition 1/3 ---
-  produced=12 rendered=10 dropped_bridge=2 dropped_engine=0 max_pending=1 max_engine_queue=3 apply_calls=12 inverse_prepare_calls_in_loop=0 wall=24.6s cpu=21.1s ws_start=505831424 ws_end=287854592 ws_peak=820867072 brain_id=0x2782150f650 layers_ok=True
-    seq= 0 samples=0:1000 recv= 1921.2 buf=   2.1 pre=  413.8 slor=  934.4 apply=  913.6 pkg= 20.8 val= 14.5 red= 61.9 rmadd= 2255.2 render=  539.3 totrender= 2870.9 handoff=   8.9 lat= 2879.8 e2e= 3309.3 layers=2 verified=True
-    seq= 3 samples=375:1375 recv=    0.0 buf=   0.1 pre=   39.1 slor=  622.4 apply=  619.4 pkg=  3.0 val= 32.3 red=116.6 rmadd=  446.1 render=   90.0 totrender=  685.0 handoff= 547.5 lat= 1232.4 e2e=  710.3 layers=2 verified=True
-    seq= 4 samples=500:1500 recv=    0.0 buf=   0.2 pre=   32.4 slor=  663.5 apply=  661.0 pkg=  2.5 val= 16.4 red= 83.3 rmadd=  218.3 render=   67.0 totrender=  385.1 handoff= 518.1 lat=  903.1 e2e=  734.4 layers=2 verified=True
-    seq= 5 samples=625:1625 recv=    0.0 buf=   0.2 pre=   47.7 slor=  646.9 apply=  640.8 pkg=  6.1 val= 30.1 red=110.6 rmadd=  317.8 render=   72.5 totrender=  531.0 handoff= 178.7 lat=  709.7 e2e=  733.2 layers=2 verified=True
-    seq= 6 samples=750:1750 recv=   62.7 buf=   0.4 pre=   34.8 slor=  694.3 apply=  688.8 pkg=  5.5 val= 14.6 red= 87.1 rmadd=  402.6 render=   46.6 totrender=  550.9 handoff=  10.0 lat=  560.9 e2e=  823.8 layers=2 verified=True
-    seq= 7 samples=875:1875 recv=    0.0 buf=   0.1 pre=   42.6 slor=  582.0 apply=  579.1 pkg=  3.0 val= 12.7 red= 93.1 rmadd=  428.3 render=   62.0 totrender=  596.1 handoff=   7.0 lat=  603.1 e2e=  649.7 layers=2 verified=True
-    seq= 8 samples=1000:2000 recv=    0.0 buf=   0.1 pre=   31.1 slor=  654.0 apply=  651.5 pkg=  2.4 val= 16.4 red= 94.8 rmadd=  471.9 render=   68.8 totrender=  651.9 handoff=  11.9 lat=  663.8 e2e=  718.8 layers=2 verified=True
-    seq= 9 samples=1125:2125 recv=    0.0 buf=   0.2 pre=   52.2 slor=  688.3 apply=  684.7 pkg=  3.6 val= 13.5 red= 50.8 rmadd=  434.9 render=  107.2 totrender=  606.4 handoff=   8.5 lat=  614.9 e2e=  773.7 layers=2 verified=True
-    seq=10 samples=1250:2250 recv=    0.0 buf=   0.2 pre=   45.6 slor=  582.4 apply=  579.7 pkg=  2.6 val= 12.4 red= 76.4 rmadd=  421.2 render=  104.0 totrender=  613.9 handoff=   7.0 lat=  620.9 e2e=  653.6 layers=2 verified=True
-    seq=11 samples=1375:2375 recv=    0.0 buf=   0.1 pre=   37.5 slor=  597.4 apply=  594.9 pkg=  2.6 val= 10.6 red= 49.6 rmadd=  150.6 render=   41.9 totrender=  252.7 handoff=   6.0 lat=  258.7 e2e=  659.0 layers=2 verified=True
+  produced=12 rendered=10 dropped_bridge=2 dropped_engine=0 max_pending=1 max_engine_queue=3 apply_calls=12 inverse_prepare_calls_in_loop=0 wall=12.9s cpu=15.0s ws_start=505667584 ws_end=274300928 ws_peak=1072226304 brain_id=0x27eafae5a50 layers_ok=True
+    seq= 0 samples=0:1000 recv= 1959.5 buf=   1.2 pre=  173.4 slor=  387.5 apply=  385.1 pkg=  2.3 val= 10.8 red= 45.8 rmadd= 1677.5 render=  136.5 totrender= 1870.6 handoff=  10.1 lat= 1880.7 e2e= 2546.2 layers=2 verified=True
+    seq= 3 samples=375:1375 recv=   60.8 buf=   1.2 pre=   28.6 slor=  624.3 apply=  622.2 pkg=  2.1 val= 24.3 red= 84.7 rmadd=  200.1 render=  132.4 totrender=  441.6 handoff= 221.2 lat=  662.8 e2e=  751.7 layers=2 verified=True
+    seq= 4 samples=500:1500 recv=    0.0 buf=   0.5 pre=   38.4 slor=  441.4 apply=  438.5 pkg=  2.9 val= 26.6 red= 80.4 rmadd=  195.9 render=   45.1 totrender=  348.1 handoff= 171.7 lat=  519.8 e2e=  515.6 layers=2 verified=True
+    seq= 5 samples=625:1625 recv=    0.0 buf=   0.2 pre=   32.8 slor=  417.5 apply=  415.2 pkg=  2.2 val= 88.4 red= 87.8 rmadd=  196.2 render=   42.7 totrender=  415.0 handoff=  48.3 lat=  463.3 e2e=  482.6 layers=2 verified=True
+    seq= 6 samples=750:1750 recv=    0.0 buf=   0.1 pre=   22.9 slor=  395.5 apply=  393.7 pkg=  1.8 val= 25.7 red= 53.9 rmadd=  231.6 render=   52.6 totrender=  363.8 handoff=  25.5 lat=  389.4 e2e=  448.6 layers=2 verified=True
+    seq= 7 samples=875:1875 recv=   58.5 buf=   0.3 pre=   28.6 slor=  373.0 apply=  371.2 pkg=  1.8 val= 10.5 red=122.8 rmadd=  138.1 render=   63.3 totrender=  334.6 handoff=   8.6 lat=  343.2 e2e=  483.9 layers=2 verified=True
+    seq= 8 samples=1000:2000 recv=    0.0 buf=   0.1 pre=   19.7 slor=  345.0 apply=  343.3 pkg=  1.7 val= 10.7 red=126.8 rmadd=  144.9 render=   65.9 totrender=  348.4 handoff=   8.9 lat=  357.3 e2e=  389.5 layers=2 verified=True
+    seq= 9 samples=1125:2125 recv=    0.0 buf=   0.1 pre=   22.0 slor=  354.7 apply=  352.9 pkg=  1.7 val= 11.0 red= 99.6 rmadd=  157.8 render=   65.8 totrender=  334.1 handoff=   5.6 lat=  339.7 e2e=  398.8 layers=2 verified=True
+    seq=10 samples=1250:2250 recv=    0.0 buf=   0.1 pre=   30.9 slor=  329.9 apply=  327.4 pkg=  2.4 val= 10.2 red=128.9 rmadd=  149.5 render=   49.4 totrender=  338.0 handoff=  10.6 lat=  348.6 e2e=  386.0 layers=2 verified=True
+    seq=11 samples=1375:2375 recv=    0.0 buf=   0.1 pre=   22.1 slor=  350.5 apply=  348.5 pkg=  2.0 val=  9.2 red= 42.8 rmadd=  102.9 render=   34.6 totrender=  189.5 handoff=   6.1 lat=  195.5 e2e=  397.1 layers=2 verified=True
 
 --- repetition 2/3 ---
-  produced=12 rendered=12 dropped_bridge=0 dropped_engine=0 max_pending=1 max_engine_queue=1 apply_calls=12 inverse_prepare_calls_in_loop=0 wall=13.5s cpu=17.4s ws_start=188104704 ws_end=475877376 ws_peak=953745408 brain_id=0x2782150e4d0 layers_ok=True
-    seq= 0 samples=0:1000 recv= 1965.3 buf=   1.4 pre=   25.8 slor=  940.2 apply=  937.0 pkg=  3.1 val= 12.0 red= 58.0 rmadd= 1183.2 render=   71.7 totrender= 1325.0 handoff=   3.5 lat= 1328.5 e2e= 2974.8 layers=2 verified=True
-    seq= 1 samples=125:1125 recv=   77.3 buf=   3.2 pre=   32.4 slor=  604.3 apply=  597.7 pkg=  6.6 val= 33.6 red= 69.8 rmadd=  467.7 render=   71.2 totrender=  642.5 handoff= 580.5 lat= 1223.0 e2e=  748.4 layers=2 verified=True
-    seq= 2 samples=250:1250 recv=    0.0 buf=   0.1 pre=   30.2 slor=  640.3 apply=  637.8 pkg=  2.5 val= 37.7 red= 73.3 rmadd=  501.9 render=   67.4 totrender=  680.4 handoff= 531.8 lat= 1212.2 e2e=  710.9 layers=2 verified=True
-    seq= 3 samples=375:1375 recv=    0.0 buf=   0.1 pre=   37.0 slor=  664.6 apply=  661.3 pkg=  3.3 val= 29.9 red= 66.4 rmadd=  262.8 render=   85.7 totrender=  444.7 handoff= 496.9 lat=  941.7 e2e=  734.5 layers=2 verified=True
-    seq= 4 samples=500:1500 recv=    0.0 buf=   0.8 pre=   35.4 slor=  622.9 apply=  620.8 pkg=  2.2 val= 39.5 red=164.6 rmadd=  216.2 render=   72.4 totrender=  492.8 handoff= 272.8 lat=  765.5 e2e=  697.7 layers=2 verified=True
-    seq= 5 samples=625:1625 recv=   76.8 buf=   0.4 pre=   33.2 slor=  681.1 apply=  678.9 pkg=  2.2 val= 12.6 red= 87.7 rmadd=  416.5 render=   64.9 totrender=  581.6 handoff=   8.9 lat=  590.5 e2e=  819.7 layers=2 verified=True
-    seq= 6 samples=750:1750 recv=    0.0 buf=   0.2 pre=   34.9 slor=  635.9 apply=  634.1 pkg=  1.8 val= 11.6 red= 98.2 rmadd=  444.6 render=   84.6 totrender=  639.0 handoff=   1.6 lat=  640.7 e2e=  697.8 layers=2 verified=True
-    seq= 7 samples=875:1875 recv=    0.0 buf=   0.1 pre=   37.4 slor=  678.9 apply=  676.4 pkg=  2.5 val= 12.1 red=112.7 rmadd=  357.3 render=   72.8 totrender=  554.9 handoff=   7.6 lat=  562.6 e2e=  741.9 layers=2 verified=True
-    seq= 8 samples=1000:2000 recv=    0.0 buf=   0.1 pre=   31.6 slor=  599.1 apply=  596.2 pkg=  2.9 val= 14.8 red= 73.8 rmadd=  430.2 render=   76.0 totrender=  594.8 handoff=   7.9 lat=  602.7 e2e=  656.9 layers=2 verified=True
-    seq= 9 samples=1125:2125 recv=    0.0 buf=   0.1 pre=   39.9 slor=  626.5 apply=  623.9 pkg=  2.6 val= 12.3 red= 85.6 rmadd=  419.2 render=   73.0 totrender=  590.1 handoff=   8.1 lat=  598.2 e2e=  690.5 layers=2 verified=True
-    seq=10 samples=1250:2250 recv=    0.0 buf=   0.1 pre=   39.1 slor=  638.5 apply=  635.9 pkg=  2.6 val= 12.0 red= 62.3 rmadd=  429.5 render=  103.5 totrender=  607.4 handoff=   3.5 lat=  610.9 e2e=  706.5 layers=2 verified=True
-    seq=11 samples=1375:2375 recv=    0.0 buf=   0.2 pre=   42.8 slor=  593.2 apply=  590.5 pkg=  2.7 val= 10.4 red= 51.4 rmadd=  152.4 render=   46.8 totrender=  261.1 handoff=   5.0 lat=  266.0 e2e=  661.8 layers=2 verified=True
+  produced=12 rendered=12 dropped_bridge=0 dropped_engine=0 max_pending=1 max_engine_queue=1 apply_calls=12 inverse_prepare_calls_in_loop=0 wall=9.0s cpu=12.7s ws_start=177074176 ws_end=472297472 ws_peak=1072226304 brain_id=0x27ecf38b410 layers_ok=True
+    seq= 0 samples=0:1000 recv= 1951.8 buf=   0.8 pre=   14.6 slor=  282.7 apply=  281.4 pkg=  1.3 val=  9.0 red= 42.7 rmadd=  649.8 render=   71.3 totrender=  772.8 handoff=   7.8 lat=  780.6 e2e= 2274.9 layers=2 verified=True
+    seq= 1 samples=125:1125 recv=   52.7 buf=   8.3 pre=   26.2 slor=  351.9 apply=  345.3 pkg=  6.6 val= 29.2 red= 57.2 rmadd=  253.5 render=   70.9 totrender=  410.8 handoff= 311.9 lat=  722.8 e2e=  469.0 layers=2 verified=True
+    seq= 2 samples=250:1250 recv=   53.2 buf=   0.2 pre=   25.2 slor=  364.9 apply=  362.3 pkg=  2.5 val= 14.3 red= 60.7 rmadd=  147.5 render=   85.9 totrender=  308.4 handoff= 266.0 lat=  574.3 e2e=  474.4 layers=2 verified=True
+    seq= 3 samples=375:1375 recv=    0.0 buf=   0.2 pre=   22.0 slor=  366.4 apply=  363.2 pkg=  3.3 val= 15.7 red= 54.1 rmadd=  206.3 render=   41.6 totrender=  317.7 handoff= 207.5 lat=  525.3 e2e=  420.9 layers=2 verified=True
+    seq= 4 samples=500:1500 recv=   56.8 buf=   0.4 pre=   27.8 slor=  385.2 apply=  383.4 pkg=  1.8 val= 30.8 red=123.7 rmadd=  147.1 render=   40.2 totrender=  341.8 handoff=  31.7 lat=  373.4 e2e=  502.1 layers=2 verified=True
+    seq= 5 samples=625:1625 recv=    0.0 buf=   0.2 pre=   22.8 slor=  375.1 apply=  361.9 pkg= 13.2 val=  9.6 red=126.3 rmadd=  143.9 render=   56.3 totrender=  336.2 handoff=   7.0 lat=  343.2 e2e=  421.1 layers=2 verified=True
+    seq= 6 samples=750:1750 recv=    0.0 buf=   0.1 pre=   19.0 slor=  349.7 apply=  347.3 pkg=  2.4 val=  9.3 red= 44.9 rmadd=  230.4 render=   45.1 totrender=  329.7 handoff=   5.6 lat=  335.4 e2e=  393.6 layers=2 verified=True
+    seq= 7 samples=875:1875 recv=   62.1 buf=   0.4 pre=   22.5 slor=  346.5 apply=  344.9 pkg=  1.6 val=  9.3 red=125.1 rmadd=  146.6 render=   65.2 totrender=  346.3 handoff=   8.5 lat=  354.8 e2e=  454.7 layers=2 verified=True
+    seq= 8 samples=1000:2000 recv=    0.0 buf=   0.1 pre=   18.0 slor=  356.8 apply=  354.8 pkg=  1.9 val= 11.2 red=107.8 rmadd=  148.8 render=   46.7 totrender=  314.4 handoff=   5.0 lat=  319.4 e2e=  398.4 layers=2 verified=True
+    seq= 9 samples=1125:2125 recv=    0.0 buf=   0.1 pre=   25.3 slor=  350.7 apply=  348.7 pkg=  2.0 val= 10.0 red=125.7 rmadd=  140.9 render=   70.3 totrender=  347.0 handoff=   9.6 lat=  356.6 e2e=  398.7 layers=2 verified=True
+    seq=10 samples=1250:2250 recv=    0.0 buf=   0.1 pre=   22.5 slor=  356.5 apply=  354.9 pkg=  1.6 val= 13.7 red=115.9 rmadd=  155.3 render=   62.7 totrender=  347.6 handoff=   6.7 lat=  354.3 e2e=  411.8 layers=2 verified=True
+    seq=11 samples=1375:2375 recv=    0.0 buf=   0.1 pre=   32.9 slor=  343.6 apply=  341.4 pkg=  2.2 val=  9.8 red= 44.0 rmadd=  106.7 render=   35.6 totrender=  196.0 handoff=   7.3 lat=  203.4 e2e=  399.2 layers=2 verified=True
 
 --- repetition 3/3 ---
-  produced=12 rendered=12 dropped_bridge=0 dropped_engine=0 max_pending=1 max_engine_queue=1 apply_calls=12 inverse_prepare_calls_in_loop=0 wall=13.0s cpu=16.7s ws_start=289550336 ws_end=545185792 ws_peak=995491840 brain_id=0x2783df6d810 layers_ok=True
-    seq= 0 samples=0:1000 recv= 1954.0 buf=   1.1 pre=   25.1 slor=  538.3 apply=  535.7 pkg=  2.6 val= 12.6 red= 71.6 rmadd= 1180.2 render=   74.2 totrender= 1338.6 handoff=   9.4 lat= 1348.0 e2e= 2550.8 layers=2 verified=True
-    seq= 1 samples=125:1125 recv=   68.9 buf=   0.2 pre=   52.5 slor=  647.6 apply=  645.1 pkg=  2.5 val= 37.4 red= 84.0 rmadd=  425.6 render=   96.2 totrender=  643.3 handoff= 534.9 lat= 1178.1 e2e=  813.4 layers=2 verified=True
-    seq= 2 samples=250:1250 recv=    0.0 buf=   0.1 pre=   36.9 slor=  604.0 apply=  599.1 pkg=  4.9 val= 28.9 red= 78.2 rmadd=  267.2 render=  101.7 totrender=  476.0 handoff= 518.2 lat=  994.2 e2e=  681.5 layers=2 verified=True
-    seq= 3 samples=375:1375 recv=   71.9 buf=   0.5 pre=   34.2 slor=  664.7 apply=  662.5 pkg=  2.3 val= 35.2 red=157.2 rmadd=  219.3 render=   85.6 totrender=  497.3 handoff= 197.6 lat=  694.9 e2e=  805.2 layers=2 verified=True
-    seq= 4 samples=500:1500 recv=    0.0 buf=   1.4 pre=   37.7 slor=  681.0 apply=  679.4 pkg=  1.7 val= 13.9 red= 87.6 rmadd=  407.0 render=   58.3 totrender=  566.8 handoff=   8.5 lat=  575.3 e2e=  762.0 layers=2 verified=True
-    seq= 5 samples=625:1625 recv=    0.0 buf=   0.3 pre=   39.4 slor=  615.0 apply=  611.7 pkg=  3.2 val= 11.8 red= 93.1 rmadd=  400.0 render=   61.0 totrender=  565.9 handoff=   8.5 lat=  574.4 e2e=  678.3 layers=2 verified=True
-    seq= 6 samples=750:1750 recv=    0.0 buf=   0.1 pre=   29.4 slor=  610.3 apply=  608.1 pkg=  2.1 val= 12.4 red= 92.2 rmadd=  415.4 render=   87.0 totrender=  606.9 handoff=   7.5 lat=  614.4 e2e=  665.0 layers=2 verified=True
-    seq= 7 samples=875:1875 recv=    0.0 buf=   0.1 pre=   31.3 slor=  689.5 apply=  687.4 pkg=  2.2 val= 14.1 red= 61.5 rmadd=  480.3 render=   67.5 totrender=  623.5 handoff=   2.4 lat=  625.9 e2e=  755.8 layers=2 verified=True
-    seq= 8 samples=1000:2000 recv=    0.0 buf=   0.1 pre=   45.3 slor=  663.5 apply=  660.4 pkg=  3.1 val= 11.3 red= 51.3 rmadd=  469.6 render=   65.7 totrender=  597.9 handoff=   7.8 lat=  605.7 e2e=  732.6 layers=2 verified=True
-    seq= 9 samples=1125:2125 recv=   73.9 buf=   0.4 pre=   35.4 slor=  632.4 apply=  630.1 pkg=  2.3 val= 11.9 red= 88.7 rmadd=  432.6 render=   61.8 totrender=  595.0 handoff=   8.0 lat=  603.1 e2e=  768.6 layers=2 verified=True
-    seq=10 samples=1250:2250 recv=    0.0 buf=   0.1 pre=   41.7 slor=  645.1 apply=  641.6 pkg=  3.5 val= 13.0 red= 79.9 rmadd=  428.5 render=   75.3 totrender=  596.7 handoff=   2.2 lat=  598.9 e2e=  715.3 layers=2 verified=True
-    seq=11 samples=1375:2375 recv=    0.0 buf=   0.3 pre=   48.8 slor=  612.5 apply=  610.4 pkg=  2.1 val= 10.8 red= 50.8 rmadd=  145.5 render=   38.5 totrender=  245.7 handoff=   6.7 lat=  252.4 e2e=  686.9 layers=2 verified=True
+  produced=12 rendered=12 dropped_bridge=0 dropped_engine=0 max_pending=1 max_engine_queue=1 apply_calls=12 inverse_prepare_calls_in_loop=0 wall=9.0s cpu=12.5s ws_start=286105600 ws_end=481271808 ws_peak=1072226304 brain_id=0x27ece95f3d0 layers_ok=True
+    seq= 0 samples=0:1000 recv= 1956.7 buf=   0.8 pre=   17.4 slor=  272.0 apply=  270.5 pkg=  1.5 val=  9.7 red= 44.0 rmadd=  600.9 render=   61.3 totrender=  715.9 handoff=   0.9 lat=  716.9 e2e= 2269.6 layers=2 verified=True
+    seq= 1 samples=125:1125 recv=   57.1 buf=   2.0 pre=   28.9 slor=  320.4 apply=  318.9 pkg=  1.5 val= 29.1 red= 56.6 rmadd=  249.0 render=   55.0 totrender=  389.6 handoff= 282.8 lat=  672.4 e2e=  434.3 layers=2 verified=True
+    seq= 2 samples=250:1250 recv=   53.2 buf=   0.2 pre=   17.5 slor=  359.8 apply=  358.4 pkg=  1.3 val= 31.3 red= 52.8 rmadd=  155.5 render=   32.0 totrender=  271.7 handoff= 221.8 lat=  493.4 e2e=  464.0 layers=2 verified=True
+    seq= 3 samples=375:1375 recv=    0.0 buf=   0.1 pre=   24.6 slor=  371.2 apply=  369.5 pkg=  1.6 val= 27.0 red=121.1 rmadd=  145.4 render=   58.7 totrender=  352.1 handoff=  78.7 lat=  430.9 e2e=  424.2 layers=2 verified=True
+    seq= 4 samples=500:1500 recv=   54.2 buf=   0.3 pre=   34.1 slor=  363.4 apply=  355.2 pkg=  8.2 val=  9.8 red=135.7 rmadd=  157.3 render=   48.9 totrender=  351.7 handoff=   5.4 lat=  357.1 e2e=  476.8 layers=2 verified=True
+    seq= 5 samples=625:1625 recv=    0.0 buf=   0.2 pre=   19.7 slor=  356.3 apply=  353.9 pkg=  2.4 val= 11.5 red=139.9 rmadd=  152.6 render=   44.9 totrender=  348.9 handoff=   8.3 lat=  357.2 e2e=  406.3 layers=2 verified=True
+    seq= 6 samples=750:1750 recv=    0.0 buf=   0.2 pre=   25.2 slor=  361.5 apply=  359.7 pkg=  1.8 val=  9.7 red= 45.4 rmadd=  236.4 render=   50.1 totrender=  341.6 handoff=   0.6 lat=  342.2 e2e=  412.1 layers=2 verified=True
+    seq= 7 samples=875:1875 recv=   68.3 buf=   0.6 pre=   23.1 slor=  350.7 apply=  349.2 pkg=  1.6 val= 11.3 red=105.7 rmadd=  151.0 render=   80.7 totrender=  348.7 handoff=   5.6 lat=  354.2 e2e=  469.2 layers=2 verified=True
+    seq= 8 samples=1000:2000 recv=    0.0 buf=   0.1 pre=   27.0 slor=  349.4 apply=  347.0 pkg=  2.5 val= 13.0 red=129.4 rmadd=  168.7 render=   69.5 totrender=  380.6 handoff=   7.1 lat=  387.8 e2e=  406.2 layers=2 verified=True
+    seq= 9 samples=1125:2125 recv=    0.0 buf=   0.2 pre=   32.1 slor=  377.5 apply=  375.4 pkg=  2.1 val= 10.0 red= 95.9 rmadd=  163.4 render=   44.9 totrender=  314.2 handoff=   6.6 lat=  320.8 e2e=  437.4 layers=2 verified=True
+    seq=10 samples=1250:2250 recv=    0.0 buf=   0.1 pre=   28.5 slor=  341.1 apply=  339.3 pkg=  1.8 val= 13.2 red=128.5 rmadd=  166.8 render=   53.8 totrender=  362.3 handoff=   7.7 lat=  370.0 e2e=  402.2 layers=2 verified=True
+    seq=11 samples=1375:2375 recv=    0.0 buf=   0.1 pre=   34.8 slor=  387.2 apply=  385.0 pkg=  2.2 val= 13.3 red= 46.6 rmadd=  107.3 render=   37.5 totrender=  204.7 handoff=   9.1 lat=  213.8 e2e=  454.5 layers=2 verified=True
 
 aggregate table (ms). Format: mean | median | min | max | stdev
 ------------------------------------------------------------------------------
-LSL receive                          184.47 |     0.00 |     0.00 |  1965.30 |   557.20
-Buffer + window extraction             0.45 |     0.17 |     0.09 |     3.22 |     0.67
-Preprocessing                         48.65 |    37.19 |    25.11 |   413.81 |    64.88
-sLORETA total (estimate_window)      652.80 |   639.43 |   538.29 |   940.15 |    80.69
-  - apply_inverse (prepared op)      649.28 |   636.89 |   535.70 |   937.05 |    78.84
-  - estimate packaging/Evoked          3.51 |     2.58 |     1.66 |    20.84 |     3.27
-Bridge validate/map/extract           18.40 |    13.25 |    10.45 |    39.52 |     9.70
-Bridge normalization/reduction        83.07 |    81.60 |    49.64 |   164.61 |    26.79
-MNE mesh/data apply (legacy remove+add | in-place)   473.53 |   423.40 |   145.55 |  2255.22 |   383.61
-VTK render + Qt processEvents         87.11 |    72.44 |    38.49 |   539.28 |    81.72
-Total visual update                  662.11 |   595.57 |   245.71 |  2870.89 |   447.22
-Bridge handoff wait                  133.63 |     8.51 |     1.64 |   580.55 |   215.26
-Visualization latency (queue+render)   795.74 |   617.90 |   252.44 |  2879.75 |   468.88
-Scientific total (pre+sLORETA)       701.45 |   674.17 |   563.40 |  1348.22 |   130.28
-Wall end-to-end per result           918.30 |   725.68 |   649.70 |  3309.30 |   648.55
-Approx T7-T0 visualization          1714.04 |  1382.10 |   917.67 |  6189.05 |  1052.19
+LSL receive                          189.55 |     0.00 |     0.00 |  1959.49 |   558.40
+Buffer + window extraction             0.59 |     0.17 |     0.10 |     8.27 |     1.42
+Preprocessing                         29.74 |    25.21 |    14.63 |   173.41 |    26.00
+sLORETA total (estimate_window)      366.47 |   356.64 |   271.97 |   624.31 |    55.19
+  - apply_inverse (prepared op)      363.82 |   354.86 |   270.48 |   622.18 |    55.10
+  - estimate packaging/Evoked          2.64 |     1.99 |     1.28 |    13.21 |     2.31
+Bridge validate/map/extract           17.30 |    11.25 |     9.04 |    88.41 |    14.64
+Bridge normalization/reduction        88.33 |    91.83 |    42.70 |   139.92 |    35.87
+MNE mesh/data apply (legacy remove+add | in-place)   238.99 |   156.41 |   102.86 |  1677.47 |   279.35
+VTK render + Qt processEvents         59.34 |    54.41 |    32.02 |   136.48 |    23.25
+Total visual update                  403.96 |   347.32 |   189.46 |  1870.60 |   282.23
+Bridge handoff wait                   59.58 |     8.58 |     0.64 |   311.93 |    96.83
+Visualization latency (queue+render)   463.55 |   357.23 |   195.53 |  1880.73 |   290.55
+Scientific total (pre+sLORETA)       396.21 |   377.67 |   289.37 |   652.88 |    64.45
+Wall end-to-end per result           613.99 |   435.87 |   385.96 |  2546.23 |   557.58
+Approx T7-T0 visualization          1077.54 |   816.45 |   592.61 |  4426.96 |   804.52
 ------------------------------------------------------------------------------
 
 queue / scheduling
@@ -83,22 +83,22 @@ queue / scheduling
   inverse operator reused      : True
 
 memory / cpu (working set in MiB; tracemalloc excluded here)
-  rep 1: wall=24.61s cpu=21.14s cpu_util=86% ws_start=482.4 MiB ws_end=274.5 MiB ws_delta=-207.9 MiB ws_peak=782.8 MiB brain_id=0x2782150f650 layers_ok=True
-  rep 2: wall=13.52s cpu=17.38s cpu_util=129% ws_start=179.4 MiB ws_end=453.8 MiB ws_delta=+274.4 MiB ws_peak=909.6 MiB brain_id=0x2782150e4d0 layers_ok=True
-  rep 3: wall=12.98s cpu=16.67s cpu_util=128% ws_start=276.1 MiB ws_end=519.9 MiB ws_delta=+243.8 MiB ws_peak=949.4 MiB brain_id=0x2783df6d810 layers_ok=True
+  rep 1: wall=12.88s cpu=14.95s cpu_util=116% ws_start=482.2 MiB ws_end=261.6 MiB ws_delta=-220.6 MiB ws_peak=1022.6 MiB brain_id=0x27eafae5a50 layers_ok=True
+  rep 2: wall=9.00s cpu=12.70s cpu_util=141% ws_start=168.9 MiB ws_end=450.4 MiB ws_delta=+281.5 MiB ws_peak=1022.6 MiB brain_id=0x27ecf38b410 layers_ok=True
+  rep 3: wall=9.00s cpu=12.53s cpu_util=139% ws_start=272.9 MiB ws_end=459.0 MiB ws_delta=+186.1 MiB ws_peak=1022.6 MiB brain_id=0x27ece95f3d0 layers_ok=True
   distinct brain ids across reps: 3 (one Brain per run)
 
 --- memory probe (tracemalloc ON; excluded from timing table) ---
-  traced memory per update (MiB): 147.25, 146.64, 146.91, 146.85, 147.11, 141.56
-  traced current first->last: 147.25 -> 141.56 MiB (delta -5.70)
-  traced peak 466.82 MiB; ws 342.8 -> 585.4 MiB (delta +242.6)
+  traced memory per update (MiB): 525.16, 205.69, 212.64, 462.24, 462.45, 141.41
+  traced current first->last: 525.16 -> 141.41 MiB (delta -383.75)
+  traced peak 587.69 MiB; ws 282.6 -> 535.2 MiB (delta +252.6)
   tmalloc top-diff: C:\Users\radhi\AppData\Roaming\Python\Python311\site-packages\mne\minimum_norm\inverse.py:556: size=62.5 MiB (+62.5 MiB), count=2 (+2), average=31.3 MiB
-  tmalloc top-diff: D:\3dbrain\brain_sloreta\realtime.py:371: size=4096 KiB (+4096 KiB), count=2 (+2), average=2048 KiB
-  tmalloc top-diff: C:\Users\radhi\AppData\Roaming\Python\Python311\site-packages\mne\_fiff\meas_info.py:1902: size=257 KiB (+257 KiB), count=1086 (+1086), average=242 B
-  tmalloc top-diff: D:\3dbrain\brain_sloreta\realtime.py:372: size=128 KiB (+128 KiB), count=2 (+2), average=64.0 KiB
-  tmalloc top-diff: C:\Users\radhi\AppData\Roaming\Python\Python311\site-packages\numpy\lib\_twodim_base_impl.py:247: size=126 KiB (+126 KiB), count=143 (+143), average=900 B
+  tmalloc top-diff: D:\3dbrain\brain_sloreta\realtime.py:357: size=4096 KiB (+4096 KiB), count=2 (+2), average=2048 KiB
+  tmalloc top-diff: C:\Users\radhi\AppData\Roaming\Python\Python311\site-packages\mne\_fiff\meas_info.py:1902: size=185 KiB (+185 KiB), count=773 (+773), average=245 B
+  tmalloc top-diff: D:\3dbrain\brain_sloreta\realtime.py:358: size=128 KiB (+128 KiB), count=2 (+2), average=64.0 KiB
+  tmalloc top-diff: C:\Users\radhi\AppData\Roaming\Python\Python311\site-packages\numpy\lib\_twodim_base_impl.py:247: size=93.5 KiB (+93.5 KiB), count=105 (+105), average=912 B
 
 scientific availability (measured)
-  scientific mean 701.4 ms -> 1.43 updates/s theoretical
-  wall result interval mean 918.3 ms -> 1.09 updates/s
-  visualization latency mean 795.7 ms -> 1.26 renders/s
+  scientific mean 396.2 ms -> 2.52 updates/s theoretical
+  wall result interval mean 614.0 ms -> 1.63 updates/s
+  visualization latency mean 463.5 ms -> 2.16 renders/s

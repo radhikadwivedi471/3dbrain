@@ -29,6 +29,13 @@ Thumbs.db
 *.set
 *.dat
 
+# ... except the project's single reference recording: the Phase 6/7/10
+# tests and every validation driver run against it, so a fresh clone
+# must ship it (otherwise those tests silently skip).
+!eeg data/eyeblinknishant.vhdr
+!eeg data/eyeblinknishant.eeg
+!eeg data/eyeblinknishant.vmrk
+
 # Scratch / rollback snapshots
 phase9_rollback_backup/
 tstest_visualization.py

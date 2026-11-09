@@ -2,7 +2,7 @@
 
 Full production chain (no synthetic EEG, recording never modified):
 
-    BrainVision recording (D:\\3dbrain\\eeg data\\eyeblinknishant)
+    BrainVision recording (the project's ``eeg data`` folder)
         → Phase 7 LSL replay (ReplayOutlet, speed=1.0)
         → GUI LSL discovery (DiscoveryWorker)
         → GUI connect (ConnectWorker: LSLReceiver → CommonEEG)
@@ -19,7 +19,7 @@ restart (second run produces estimates), disconnect, clean shutdown with
 no leftover threads/streams. A log is written to
 ``validation/phase10_validation_log.txt``.
 
-Usage (from the project root ``D:\\3dbrain``)::
+Usage (from the project root)::
 
     python examples/validate_phase10.py
 """
@@ -32,15 +32,16 @@ import threading
 import time
 import uuid
 from datetime import datetime, timezone
-from pathlib import Path
 
 os.environ.setdefault("QT_API", "pyside6")  # one binding: GUI + pyvistaqt
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-if str(PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(PROJECT_ROOT))
+from _common import (  # noqa: E402
+    Log,
+    PROJECT_ROOT,
+    REFERENCE_RECORDING,
+    VALIDATION_DIR,
+)
 
-from brain_sloreta.config import default_config  # noqa: E402
 from brain_sloreta.gui.state import AppState  # noqa: E402
 from brain_sloreta.lsl_replay import (  # noqa: E402
     LSLReceiver,
@@ -55,22 +56,15 @@ from brain_sloreta.recordings import (  # noqa: E402
     slice_commoneeg,
 )
 
-LOG_PATH = PROJECT_ROOT / "validation" / "phase10_validation_log.txt"
-RECORDING_NAME = "eyeblinknishant"
+LOG_PATH = VALIDATION_DIR / "phase10_validation_log.txt"
+RECORDING_NAME = REFERENCE_RECORDING
 SEGMENT_START = 1000
 SEGMENT_N = 17000  # 34 s @ 500 Hz — outlives both GUI runs with margin
 RUN1_TARGET = 5    # estimates required in the first run
 RUN2_TARGET = 2    # estimates required after restart
 CORTEX_TARGET = 3  # rendered cortex updates required overall
 
-_lines: list[str] = []
-
-
-def log(message: str = "") -> None:
-    # console may be cp1252 (Windows); keep the file UTF-8
-    safe = message.encode("cp1252", "replace").decode("cp1252")
-    print(safe, flush=True)
-    _lines.append(message)
+log = Log(LOG_PATH)
 
 
 def wait_until(
@@ -359,11 +353,10 @@ def main() -> int:
     finished = datetime.now(timezone.utc)
     log(f"duration_s: {(finished - started).total_seconds():.1f}")
     log(f"all checks passed: {all_ok}")
-    LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
-    LOG_PATH.write_text("\n".join(_lines) + "\n", encoding="utf-8")
+    log.write()
     print(f"\nlog written: {LOG_PATH}")
     return 0 if all_ok else 1
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

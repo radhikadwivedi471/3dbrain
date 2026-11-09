@@ -22,7 +22,7 @@ duplicated):
            sample is never lost to an unopened data socket
         -> pump until Ctrl+C or the tiled segment ends -> close()
 
-Usage (from the project root ``D:\\3dbrain``)::
+Usage (from the project root)::
 
     python examples/stream_recording.py
     python examples/stream_recording.py --minutes 30
@@ -36,11 +36,8 @@ import argparse
 import math
 import sys
 import time
-from pathlib import Path
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-if str(PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(PROJECT_ROOT))
+from _common import REFERENCE_RECORDING  # noqa: E402
 
 import numpy as np  # noqa: E402
 
@@ -60,7 +57,7 @@ from brain_sloreta.recordings import (  # noqa: E402
     slice_commoneeg,
 )
 
-DEFAULT_RECORDING = "eyeblinknishant"
+DEFAULT_RECORDING = REFERENCE_RECORDING
 DEFAULT_START = 1000  # same lead-in the validation drivers use
 DEFAULT_MINUTES = 10.0
 

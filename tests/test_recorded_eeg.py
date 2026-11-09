@@ -27,10 +27,10 @@ from brain_sloreta.recordings import (
     RecordingError,
     discover_recordings,
     extract_window,
-    load_recording,
     prepare_recorded_pipeline,
     recording_to_commoneeg,
 )
+from recording_helpers import find_recording, load_eeg, load_raw
 
 RECORDINGS = discover_recordings()
 RECORDING_NAMES = tuple(r.name for r in RECORDINGS)
@@ -58,24 +58,6 @@ if not RECORDINGS:
     )
 
 
-def _rec(name: str):
-    return next(r for r in RECORDINGS if r.name == name)
-
-
-_RAW_CACHE: dict[str, object] = {}
-
-
-def _load_raw_cached(name: str):
-    """Load one recording once per session (read-only)."""
-    if name not in _RAW_CACHE:
-        _RAW_CACHE[name] = load_recording(_rec(name).vhdr_path)
-    return _RAW_CACHE[name]
-
-
-def _eeg_for(name: str):
-    return recording_to_commoneeg(_load_raw_cached(name), source_name=name)
-
-
 @pytest.fixture(scope="session")
 def config() -> ScientificConfig:
     return default_config()
@@ -84,12 +66,12 @@ def config() -> ScientificConfig:
 @pytest.fixture(scope="session")
 def reference_recording():
     """The recording used to build the shared model fixtures."""
-    return _rec("eyeblinknishant")
+    return find_recording("eyeblinknishant")
 
 
 @pytest.fixture(scope="session")
 def reference_eeg(reference_recording):
-    return _eeg_for(reference_recording.name)
+    return load_eeg(reference_recording.name)
 
 
 @pytest.fixture(scope="session")
@@ -132,11 +114,10 @@ class TestDiscovery:
 class TestLoadAndMetadata:
     @pytest.fixture
     def loaded(self, name):
-        rec = _rec(name)
+        rec = find_recording(name)
         before = rec.vhdr_path.stat().st_mtime_ns, rec.eeg_path.stat().st_mtime_ns
-        raw = load_recording(rec.vhdr_path)
+        raw = load_raw(name)
         after = rec.vhdr_path.stat().st_mtime_ns, rec.eeg_path.stat().st_mtime_ns
-        _RAW_CACHE[name] = raw  # reuse for later tests of this recording
         return raw, before, after
 
     def test_file_not_modified_by_loading(self, loaded) -> None:
@@ -230,7 +211,7 @@ class TestModelCompatibility:
 class TestRecordedPipeline:
     @pytest.fixture
     def eeg(self, name):
-        return _eeg_for(name)
+        return load_eeg(name)
 
     @pytest.fixture
     def report(self, eeg, config):
@@ -269,7 +250,7 @@ class TestStabilityAndTiming:
 
     @pytest.fixture
     def eeg(self):
-        return _eeg_for("eyeblinknishant")
+        return load_eeg("eyeblinknishant")
 
     @pytest.fixture
     def consecutive_sources(self, eeg, pipeline, config):
@@ -348,7 +329,7 @@ class TestRepresentativeConditions:
 
     @pytest.fixture
     def sweep_starts(self, pipeline, config) -> list[int]:
-        eeg = _eeg_for("eyeblinknishant")
+        eeg = load_eeg("eyeblinknishant")
         last = eeg.n_times - WINDOW_SAMPLES - 1
         # five evenly spaced 2 s windows spanning start → end
         return [int(round(frac * last)) for frac in (0.0, 0.25, 0.5, 0.75, 1.0)]
@@ -356,7 +337,7 @@ class TestRepresentativeConditions:
     def test_sweep_windows_finite(self, pipeline, config, sweep_starts) -> None:
         from brain_sloreta.sloreta import preprocess_window
 
-        eeg = _eeg_for("eyeblinknishant")
+        eeg = load_eeg("eyeblinknishant")
         engine, _ = pipeline
         for start in sweep_starts:
             window = extract_window(eeg, start, WINDOW_SAMPLES)
