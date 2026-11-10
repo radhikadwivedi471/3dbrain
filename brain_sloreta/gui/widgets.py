@@ -86,6 +86,12 @@ QLabel#hint { color: #7d8a99; }
 QLabel#value { color: #d7dee7; }
 QLabel#error { color: #ff7b8a; }
 QLabel#warning { color: #e8b45a; }
+QLabel#rateReadout {
+    color: #7d8a99;
+    font-family: Consolas, monospace;
+    font-size: 10px;
+    font-weight: 600;
+}
 
 QComboBox {
     background-color: #0d1117;
@@ -996,7 +1002,7 @@ class ColorScaleBar(QWidget):
     """
 
     def __init__(
-        self, colormap: str = "hot", parent: QWidget | None = None
+        self, colormap: str = "jet", parent: QWidget | None = None
     ) -> None:
         super().__init__(parent)
         self._colormap = colormap

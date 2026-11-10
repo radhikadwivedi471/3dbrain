@@ -47,6 +47,7 @@ Design rules
 from __future__ import annotations
 
 import dataclasses
+import gc
 import os
 import threading
 import time
@@ -90,6 +91,12 @@ SUPPORTED_VIEWS: frozenset[str] = frozenset({
     "auto", "lateral", "medial", "rostral", "caudal", "dorsal", "ventral",
     "frontal", "parietal", "axial", "sagittal", "coronal",
 })
+
+#: Minimum displayed frames between percentile-clim refreshes.
+CLIM_REFRESH_FRAMES: int = 8
+
+#: Relative ``fmax`` change that forces an early clim refresh.
+CLIM_REL_TOLERANCE: float = 0.25
 
 
 class VisualizationError(RuntimeError):
@@ -208,17 +215,19 @@ class VisualizationConfig:
         Matplotlib colormap name (default ``"viridis"``).
     smoothing_steps
         Smoothing / interpolation steps from source points to mesh vertices.
+        Display-only: does not alter the scientific source values.
     reduction
         How a 2D ``(8196, n_times)`` window is collapsed to ``(8196,)``:
-        ``"rms"`` (default), ``"mean"``, ``"peak"`` or ``"latest"``.
+        ``"latest"`` (default — end-of-window sample, display transform
+        only), ``"rms"``, ``"mean"`` or ``"peak"``.
     clim
         Optional colormap limits. Either MNE-style absolute limits,
-        ``dict(kind="value", lims=[lo, mid, hi])``, or **latched**
-        percentiles, ``dict(kind="percentile", percentiles=[lo, mid, hi])``.
-        Percentile limits are computed once from the first displayed
-        estimate and reused for every later frame, so the colour scale stays
-        stable across updates instead of being re-derived from each frame's
-        min/max.
+        ``dict(kind="value", lims=[lo, mid, hi])``, or **percentile**
+        limits, ``dict(kind="percentile", percentiles=[lo, mid, hi])``.
+        Percentile limits are derived from the display vector and held
+        stable for ``CLIM_REFRESH_FRAMES`` frames (or until ``fmax``
+        moves by more than ``CLIM_REL_TOLERANCE``), then re-derived —
+        not permanently latched on the first frame.
     views
         Initial camera view(s) (``"lateral"``, ``"dorsal"``, ``"auto"``, ...).
     colorbar
@@ -236,8 +245,8 @@ class VisualizationConfig:
     surf: str = "inflated"
     hemi: str = "both"
     colormap: str = "viridis"
-    smoothing_steps: int = 5
-    reduction: str = "rms"
+    smoothing_steps: int = 1
+    reduction: str = "latest"
     clim: dict[str, Any] | str | None = None
     views: str | Sequence[str] = "lateral"
     colorbar: bool = False
@@ -505,8 +514,9 @@ class CortexViewer:
         self._in_place_ready = False
         self._n_full_updates = 0
         self._n_in_place_updates = 0
-        #: Percentile-derived limits, latched on the first displayed frame.
+        #: Active percentile-derived limits (held between refreshes).
         self._latched_clim: tuple[float, float, float] | None = None
+        self._clim_frames_since_refresh: int = 0
 
         self._init_brain()
 
@@ -603,10 +613,11 @@ class CortexViewer:
 
     @property
     def latched_clim(self) -> tuple[float, float, float] | None:
-        """Percentile-derived limits locked in on the first displayed frame.
+        """Active percentile-derived colour limits.
 
-        ``None`` until the first estimate arrives, and ``None`` for the whole
-        session when ``clim`` is unset or uses ``kind="value"``.
+        ``None`` until the first percentile frame arrives, and ``None`` for
+        the whole session when ``clim`` is unset or uses ``kind="value"``.
+        Limits are held between refreshes (see ``CLIM_REFRESH_FRAMES``).
         """
         return self._latched_clim
 
@@ -793,16 +804,28 @@ class CortexViewer:
         if spec is not None:
             if spec.kind == "value":
                 fmin, fmid, fmax = spec.values
-            elif self._latched_clim is None:
-                # Percentile limits are locked in on the first displayed
-                # frame: later frames reuse them instead of re-deriving a
-                # scale from their own min/max, which for heavy-tailed
-                # sLORETA maps collapses the cortex into a single colour.
-                self._latched_clim = _percentile_limits(
+            else:
+                # Percentile limits stay stable between refreshes so the
+                # scale does not flicker every frame, but they are not
+                # permanently locked to the first (often blink-dominated)
+                # estimate.
+                candidate = _percentile_limits(
                     np.concatenate((lh_data, rh_data)), spec.values
                 )
-                fmin, fmid, fmax = self._latched_clim
-            else:
+                if self._latched_clim is None:
+                    self._latched_clim = candidate
+                    self._clim_frames_since_refresh = 0
+                else:
+                    self._clim_frames_since_refresh += 1
+                    old_fmax = self._latched_clim[2]
+                    span = max(abs(old_fmax), abs(candidate[2]), 1e-12)
+                    rel = abs(candidate[2] - old_fmax) / span
+                    if (
+                        self._clim_frames_since_refresh >= CLIM_REFRESH_FRAMES
+                        or rel > CLIM_REL_TOLERANCE
+                    ):
+                        self._latched_clim = candidate
+                        self._clim_frames_since_refresh = 0
                 fmin, fmid, fmax = self._latched_clim
 
         if fmin is None:
@@ -1108,6 +1131,9 @@ class RealtimeCortexBridge:
         if count:
             with self._lock:
                 self._n_drained += count
+            # Release any reference cycles now: every result is a full
+            # (8196, 1000) array (~65 MB) on a low-RAM machine.
+            gc.collect()
         return count
 
     @property
@@ -1164,6 +1190,14 @@ class RealtimeCortexBridge:
         Presentation only: no estimate, colour limit or statistic changes.
         """
         self._viewer.show_view(view)
+
+    def drain(self) -> int:
+        """Release queued engine results without rendering (GUI thread).
+
+        Safe to call every GUI tick: frees ``(8196, 1000)`` arrays the
+        engine enqueues in addition to the latest-only callback hand-off.
+        """
+        return self._drain_engine_queue()
 
     def pump(self) -> VisualizationTimings | None:
         """Render the newest pending estimate on the calling (GUI) thread.

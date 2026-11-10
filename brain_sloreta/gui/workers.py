@@ -185,6 +185,8 @@ class ConnectWorker(QThread):
                 )
 
             self.stage.emit(AppState.PREPARING)
+            import dataclasses
+
             from brain_sloreta.model import prepare_anatomy
             from brain_sloreta.recordings import prepare_recorded_pipeline
 
@@ -192,6 +194,12 @@ class ConnectWorker(QThread):
             sloreta, _geometry = prepare_recorded_pipeline(
                 anatomy, report, self._config
             )
+            # The BEM solution was only needed to compute the forward model
+            # (now fingerprint-cached); release it so the session does not
+            # hold ~200 MB idle. The next connect reloads anatomy — and the
+            # BEM with it — from the cache.
+            if getattr(anatomy, "bem", None) is not None:
+                anatomy = dataclasses.replace(anatomy, bem=None)
 
             result = ConnectResult(
                 entry=self._entry,

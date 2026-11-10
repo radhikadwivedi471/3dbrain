@@ -433,6 +433,70 @@ class TestLifecycle:
 
 
 # ---------------------------------------------------------------------------
+# Display inlet (GUI-owned second consumer)
+# ---------------------------------------------------------------------------
+
+
+class TestDisplayInlet:
+    def test_requires_connected_receiver(self) -> None:
+        info = build_stream_info(make_synth_eeg(), source_id=_unique("disp-nc"))
+        receiver = LSLReceiver(info)  # never connected
+        with pytest.raises(LSLError, match="not connected"):
+            receiver.open_display_inlet(timeout=0.1)
+
+    def test_second_inlet_gets_full_segment_without_stealing(self) -> None:
+        """LSL duplicates samples per inlet: science loses nothing.
+
+        The display inlet opens *before* the handshake so the warmup
+        pushes warm its data socket (the same ``open_stream`` race the
+        science handshake documents); warmup rows may prepend its
+        buffer, so the assertion aligns on timestamps and then checks
+        the samples bit-exactly.
+        """
+        seg = make_synth_eeg()
+        sid = _unique("disp-two")
+        outlet = ReplayOutlet(seg, source_id=sid, speed=0.0)
+        try:
+            info = resolve_replay_stream(source_id=sid, timeout=5.0)
+            receiver = LSLReceiver(info)
+            receiver.connect(timeout=5.0)
+            display = receiver.open_display_inlet(timeout=5.0)
+            # no samples have been published since the inlet opened
+            assert display.pull(timeout=0.0) is None
+            perform_handshake(outlet, receiver, timeout=10.0)
+            outlet.start()
+            # science inlet: the full segment, exactly as before
+            data, stamps = receiver.receive(seg.n_times, timeout=10.0)
+            assert data.shape == (seg.n_times, seg.n_channels)
+            assert outlet.wait(timeout=10.0)
+            # display inlet: its own copy of the same samples (drain
+            # everything buffered — one pull returns it all)
+            disp_data: list[np.ndarray] = []
+            disp_stamps: list[np.ndarray] = []
+            deadline = time.perf_counter() + 5.0
+            while time.perf_counter() < deadline:
+                chunk = display.pull(timeout=0.3)
+                if chunk is None:
+                    break
+                disp_data.append(chunk.data.T)
+                disp_stamps.append(chunk.timestamps)
+            got = np.concatenate(disp_data, axis=0)
+            got_ts = np.concatenate(disp_stamps, axis=0)
+            # the display carries the segment plus any handshake warmups
+            k = got_ts.size - stamps.size
+            assert k >= 0, f"display lost samples: {got_ts.size} < {stamps.size}"
+            assert np.array_equal(got_ts[k:], stamps)
+            assert np.array_equal(got[k:], data)
+            display.close()
+            display.close()  # idempotent
+            assert display.closed
+            # a closed display inlet yields nothing and never raises
+            assert display.pull(timeout=0.0) is None
+        finally:
+            outlet.close()
+
+
+# ---------------------------------------------------------------------------
 # Receiver validation (to_common_eeg / receive unit paths)
 # ---------------------------------------------------------------------------
 
@@ -513,14 +577,47 @@ class TestReceiverValidation:
                 np.zeros((10, 2)), np.arange(10) / SYNTH_SFREQ
             )
 
-    def test_rejects_missing_metadata(self) -> None:
+    def test_generic_stream_without_metadata_accepted(self) -> None:
         import pylsl
 
         info = pylsl.StreamInfo(
-            "bad", "EEG", 2, SYNTH_SFREQ, "float32", _unique("val-miss")
+            "hw", "EEG", 2, SYNTH_SFREQ, "float32", _unique("val-miss")
+        )
+        info.set_channel_labels(["Cz", "Pz"])
+        receiver = LSLReceiver(info)
+        eeg = receiver.to_common_eeg(
+            np.zeros((10, 2)), np.arange(10) / SYNTH_SFREQ
+        )
+        assert eeg.ch_names == ("Cz", "Pz")
+        assert eeg.ch_types == ("eeg", "eeg")  # types default to eeg
+        assert eeg.montage is None
+        assert eeg.reference == "unknown"
+        assert eeg.bads == ()
+        assert eeg.device_metadata == {}
+
+    def test_generic_stream_without_channel_labels_rejected(self) -> None:
+        import pylsl
+
+        info = pylsl.StreamInfo(
+            "hw", "EEG", 2, SYNTH_SFREQ, "float32", _unique("val-nolabel")
         )
         receiver = LSLReceiver(info)
-        with pytest.raises(LSLError, match="metadata convention"):
+        with pytest.raises(LSLError, match="channel labels"):
+            receiver.to_common_eeg(
+                np.zeros((10, 2)), np.arange(10) / SYNTH_SFREQ
+            )
+
+    def test_rejects_non_object_metadata(self) -> None:
+        import json
+
+        import pylsl
+
+        info = pylsl.StreamInfo(
+            "bad", "EEG", 2, SYNTH_SFREQ, "float32", _unique("val-arr")
+        )
+        info.desc().append_child_value("metadata_json", json.dumps([1, 2]))
+        receiver = LSLReceiver(info)
+        with pytest.raises(LSLError, match="JSON object"):
             receiver.to_common_eeg(
                 np.zeros((10, 2)), np.arange(10) / SYNTH_SFREQ
             )

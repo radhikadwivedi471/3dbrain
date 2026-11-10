@@ -175,7 +175,9 @@ class AnatomyModel:
     subjects_dir
         Directory containing the FreeSurfer subject data.
     bem
-        3-layer EEG BEM solution.
+        3-layer EEG BEM solution. May be ``None`` after the forward model
+        has been built and cached (the BEM is only needed to compute the
+        forward); the next ``prepare_anatomy`` reloads it from cache.
     src
         Cortical surface source space (oct6), both hemispheres.
     fingerprint
@@ -186,7 +188,7 @@ class AnatomyModel:
 
     subject: str
     subjects_dir: Path
-    bem: ConductorModel
+    bem: ConductorModel | None
     src: SourceSpaces
     fingerprint: str = ""
     cache_hit: bool = False
@@ -552,6 +554,12 @@ def build_forward(
     matching MNE >= 1.8 standard montages on the fsaverage template.
     """
     config = config or default_config()
+    if anatomy.bem is None:
+        raise ModelError(
+            "anatomy BEM solution is not available (it was released after "
+            "an earlier forward build); call prepare_anatomy to reload it "
+            "before rebuilding the forward model."
+        )
     info = mne.create_info(
         ch_names=list(geometry.ch_names),
         sfreq=float(config.sampling_rate),

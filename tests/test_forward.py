@@ -7,13 +7,16 @@ from pathlib import Path
 
 import mne
 import numpy as np
+import pytest
 
 from brain_sloreta.config import ScientificConfig, default_config
 from brain_sloreta.device import ElectrodeGeometry
 from brain_sloreta.model import (
     AnatomyModel,
     ForwardResult,
+    ModelError,
     anatomy_fingerprint,
+    build_forward,
     forward_fingerprint,
     prepare_anatomy,
     prepare_forward,
@@ -115,6 +118,37 @@ class TestForwardCache:
         assert anatomy_fingerprint(forward_cache_config) == anatomy_fingerprint(
             forward_cache_config
         )
+
+
+class TestReleasedBem:
+    """The BEM is released after the forward is cached (low-RAM sessions)."""
+
+    def test_build_forward_requires_bem(
+        self,
+        anatomy: AnatomyModel,
+        standard_geometry: ElectrodeGeometry,
+        forward_cache_config: ScientificConfig,
+    ) -> None:
+        released = dataclasses.replace(anatomy, bem=None)
+        assert released.bem is None
+        assert released.src is anatomy.src
+        assert released.n_sources == anatomy.n_sources
+        with pytest.raises(ModelError, match="BEM"):
+            build_forward(released, standard_geometry, forward_cache_config)
+
+    def test_forward_cache_usable_after_bem_release(
+        self,
+        anatomy: AnatomyModel,
+        standard_geometry: ElectrodeGeometry,
+        forward_cache_config: ScientificConfig,
+        forward_result: ForwardResult,
+    ) -> None:
+        released = dataclasses.replace(anatomy, bem=None)
+        cached = prepare_forward(
+            released, standard_geometry, forward_cache_config, use_cache=True
+        )
+        assert cached.cache_hit
+        assert cached.fingerprint == forward_result.fingerprint
 
 
 class TestAnatomyCache:

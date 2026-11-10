@@ -36,6 +36,17 @@ The convention is simple and deterministic: one JSON document, no plugin
 framework. Samples are transported as ``float32`` (the standard LSL
 EEG format); any floating-point representation difference is measured
 and documented by the round-trip tests, never hidden.
+
+Generic (third-party hardware) LSL streams
+------------------------------------------
+Streams published by acquisition software other than this project's
+replay outlet do not carry ``metadata_json``. They are accepted as
+*generic* streams: the missing metadata falls back to safe defaults
+(no montage, ``reference="unknown"``, no bads) and electrode geometry
+is taken from the configured standard montage at connect time. When
+``metadata_json`` **is** present, its convention must match exactly —
+a wrong convention or a non-object document is still rejected.
+Channel labels are required in either case: geometry is never guessed.
 """
 
 from __future__ import annotations
@@ -460,6 +471,11 @@ class LSLReceiver:
     """
 
     def __init__(self, stream_info: pylsl.StreamInfo, max_buflen: int = 360) -> None:
+        # Discovery-time info (with transport contact fields): kept
+        # because a StreamInfo fetched from a connected inlet cannot
+        # open additional inlets (verified: open_stream times out).
+        self._resolved_info = stream_info
+        # Post-connect full metadata (channel labels/desc): validation.
         self._info = stream_info
         self._inlet: pylsl.StreamInlet | None = None
         self._max_buflen = max_buflen
@@ -664,6 +680,12 @@ class LSLReceiver:
         Validates dimensions, finiteness, timestamp monotonicity and the
         effective sampling frequency against the stream's nominal rate
         (tolerance: :data:`brain_sloreta.device.SFREQ_TOLERANCE`).
+
+        Streams with no ``metadata_json`` (third-party hardware LSL
+        outlets) are accepted with generic defaults: no montage, unknown
+        reference, empty bads — geometry then comes from the configured
+        standard montage in the Device Analyzer. A present ``metadata_json``
+        must carry the exact :data:`METADATA_CONVENTION`.
         """
         info = self._info
         n_ch = int(info.channel_count())
@@ -701,14 +723,27 @@ class LSLReceiver:
         metadata: dict[str, Any] = {}
         if raw_meta:
             try:
-                metadata = json.loads(raw_meta)
+                parsed = json.loads(raw_meta)
             except json.JSONDecodeError as exc:
                 raise LSLError(f"stream metadata_json is invalid: {exc}") from exc
-        convention = metadata.get("convention")
-        if convention != METADATA_CONVENTION:
-            raise LSLError(
-                f"unsupported metadata convention {convention!r} "
-                f"(expected {METADATA_CONVENTION!r})."
+            if not isinstance(parsed, dict):
+                raise LSLError(
+                    "stream metadata_json must be a JSON object, got "
+                    f"{type(parsed).__name__}."
+                )
+            metadata = parsed
+            convention = metadata.get("convention")
+            if convention != METADATA_CONVENTION:
+                raise LSLError(
+                    f"unsupported metadata convention {convention!r} "
+                    f"(expected {METADATA_CONVENTION!r})."
+                )
+        else:
+            logger.info(
+                "stream %r carries no metadata_json; treating it as a "
+                "generic LSL stream (montage from the configured standard "
+                "montage, reference unknown).",
+                str(info.source_id() or info.name()),
             )
 
         labels = list(info.get_channel_labels() or [])
@@ -744,6 +779,23 @@ class LSLReceiver:
             )
         return eeg
 
+    def open_display_inlet(self, timeout: float = DEFAULT_TIMEOUT) -> DisplayInlet:
+        """Open a second, GUI-owned inlet on this stream (display path).
+
+        LSL duplicates samples per inlet, so the display can pull at the
+        GUI tick cadence without ever stealing samples from the science
+        inlet the engine worker owns. Requires a connected receiver
+        (full metadata). The returned inlet must be pulled and closed
+        from the GUI thread only — pylsl inlets are not thread-safe.
+        """
+        if self._inlet is None:
+            raise LSLError("receiver is not connected.")
+        inlet = DisplayInlet(
+            self._resolved_info, self, max_buflen=self._max_buflen
+        )
+        inlet.open(timeout=timeout)
+        return inlet
+
     def close(self) -> None:
         """Drop the inlet connection (idempotent)."""
         self._inlet = None
@@ -754,6 +806,88 @@ class LSLReceiver:
 
     def __exit__(self, *exc: object) -> None:
         self.close()
+
+
+class DisplayInlet:
+    """Display-only second consumer of an LSL stream (GUI thread).
+
+    LSL gives every inlet its own copy of the samples, so the GUI can
+    pull at its own smooth cadence (~30 ms ticks) without stealing data
+    from the science inlet owned by the engine worker — which under
+    sLORETA load only completes pulls every few hundred milliseconds.
+    Created, pulled and closed exclusively on the GUI thread; pylsl
+    inlets must never be shared across threads.
+    """
+
+    def __init__(
+        self,
+        info: pylsl.StreamInfo,
+        receiver: LSLReceiver,
+        max_buflen: int = 360,
+    ) -> None:
+        # ``info`` must be the discovery-time StreamInfo (transport
+        # contact fields); the receiver supplies the full metadata for
+        # validation (``to_common_eeg``).
+        self._receiver = receiver
+        self._inlet = pylsl.StreamInlet(info, max_buflen=max_buflen)
+        self._pend_data: list[NDArray[np.float64]] = []
+        self._pend_stamps: list[NDArray[np.float64]] = []
+        self._closed = False
+
+    @property
+    def closed(self) -> bool:
+        return self._closed
+
+    def open(self, timeout: float = DEFAULT_TIMEOUT) -> None:
+        """Open the stream connection (required before pulling)."""
+        if self._closed:
+            raise LSLError("display inlet is closed.")
+        try:
+            self._inlet.open_stream(timeout=timeout)
+        except Exception as exc:
+            raise LSLError(f"failed to open display LSL stream: {exc}") from exc
+
+    def pull(self, timeout: float = 0.0) -> CommonEEG | None:
+        """Pull available samples as a validated CommonEEG (None if empty).
+
+        Display-grade: chunks shorter than 2 samples are accumulated
+        until a CommonEEG can be formed, and a validation failure drops
+        the chunk (logged, never raised) so transport noise cannot
+        crash the GUI tick.
+        """
+        if self._closed:
+            return None
+        try:
+            chunk, ts = self._inlet.pull_chunk(timeout=timeout, max_samples=4096)
+        except Exception as exc:  # noqa: BLE001 - display path never raises
+            logger.warning("Display inlet pull failed: %s", exc)
+            return None
+        if chunk:
+            self._pend_data.append(np.asarray(chunk, dtype=np.float64))
+            self._pend_stamps.append(np.asarray(ts, dtype=np.float64))
+        if sum(a.shape[0] for a in self._pend_data) < 2:
+            return None
+        data = np.concatenate(self._pend_data, axis=0)
+        stamps = np.concatenate(self._pend_stamps, axis=0)
+        self._pend_data.clear()
+        self._pend_stamps.clear()
+        try:
+            return self._receiver.to_common_eeg(data, stamps)
+        except LSLError as exc:
+            logger.debug("Display chunk dropped (validation): %s", exc)
+            return None
+
+    def close(self) -> None:
+        """Close the inlet and drop pending samples (idempotent)."""
+        if self._closed:
+            return
+        self._closed = True
+        self._pend_data.clear()
+        self._pend_stamps.clear()
+        try:
+            self._inlet.close_stream()
+        except Exception:  # noqa: BLE001 - best effort
+            pass
 
 
 def perform_handshake(

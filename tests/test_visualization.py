@@ -34,6 +34,7 @@ import pytest
 from brain_sloreta.realtime import TimingBreakdown, WindowResult
 from brain_sloreta.sloreta import SourceWindow
 from brain_sloreta.visualization import (
+    CLIM_REFRESH_FRAMES,
     HEMI_SOURCES,
     TOTAL_SOURCES,
     ClimSpec,
@@ -581,7 +582,7 @@ class TestRealtimeBridge:
 
 
 # ---------------------------------------------------------------------------
-# Colour contract: latched percentile limits, transparency, colourbar
+# Colour contract: adaptive percentile limits, transparency, colourbar
 # ---------------------------------------------------------------------------
 
 
@@ -657,8 +658,8 @@ class TestClimContract:
         assert np.isfinite([lo, mid, hi]).all()
 
 
-class TestPercentileLatching:
-    def test_limits_latch_on_the_first_frame(self, anatomy):
+class TestPercentileClim:
+    def test_limits_set_on_the_first_frame(self, anatomy):
         viewer = CortexViewer(
             config=_percentile_viewer_config(), src=anatomy.src
         )
@@ -667,58 +668,108 @@ class TestPercentileLatching:
 
             first = np.random.default_rng(7).uniform(0.0, 1.0, TOTAL_SOURCES)
             viewer.update(first)
-            latched = viewer.latched_clim
-            assert latched is not None
-            assert latched[0] < latched[1] < latched[2]
+            active = viewer.latched_clim
+            assert active is not None
+            assert active[0] < active[1] < active[2]
 
-            # the latched limits are exactly this frame's percentiles ...
             expected = tuple(
                 float(v) for v in np.percentile(first, [10.0, 60.0, 99.5])
             )
-            assert latched == expected
-            # ... and they are what the render actually uses
+            assert active == expected
             brain_data = viewer.brain._data
-            assert brain_data["fmin"] == latched[0]
-            assert brain_data["fmid"] == latched[1]
-            assert brain_data["fmax"] == latched[2]
+            assert brain_data["fmin"] == active[0]
+            assert brain_data["fmid"] == active[1]
+            assert brain_data["fmax"] == active[2]
         finally:
             viewer.close()
 
-    def test_later_frames_cannot_move_the_scale(self, anatomy):
+    def test_limits_hold_between_refreshes(self, anatomy):
+        """Ordinary frames reuse the active scale (no per-frame flicker)."""
         viewer = CortexViewer(
             config=_percentile_viewer_config(), src=anatomy.src
         )
         try:
             viewer.update(np.random.default_rng(7).uniform(0.0, 1.0, TOTAL_SOURCES))
-            latched = viewer.latched_clim
-            assert latched is not None
+            held = viewer.latched_clim
+            assert held is not None
 
-            # a frame whose magnitudes are six orders of magnitude apart
-            viewer.update(np.random.default_rng(8).uniform(1e6, 2e6, TOTAL_SOURCES))
-            assert viewer.latched_clim == latched
-            assert viewer.brain._data["fmin"] == latched[0]
-            assert viewer.brain._data["fmax"] == latched[2]
-
-            # the next frame goes through the in-place path, not a rebuild
-            viewer.update(np.random.default_rng(9).uniform(0.0, 1.0, TOTAL_SOURCES))
-            assert viewer.in_place_updates >= 1
-            assert viewer.latched_clim == latched
+            for _ in range(CLIM_REFRESH_FRAMES - 1):
+                viewer.update(
+                    np.random.default_rng(8).uniform(0.0, 1.0, TOTAL_SOURCES)
+                )
+                assert viewer.latched_clim == held
+                assert viewer.brain._data["fmin"] == held[0]
+                assert viewer.brain._data["fmax"] == held[2]
         finally:
             viewer.close()
 
-    def test_gui_defaults_reach_the_renderer(self, anatomy):
-        """pial + colorbar + transparency + latched limits survive add_data."""
-        from mne.surface import read_surface
-
+    def test_limits_refresh_after_interval(self, anatomy):
+        """After CLIM_REFRESH_FRAMES the scale may re-derive from new data."""
         viewer = CortexViewer(
             config=_percentile_viewer_config(), src=anatomy.src
         )
         try:
+            viewer.update(np.random.default_rng(7).uniform(0.0, 1.0, TOTAL_SOURCES))
+            first = viewer.latched_clim
+            assert first is not None
+
+            # Different magnitude distribution so percentiles must move.
+            for _ in range(CLIM_REFRESH_FRAMES):
+                viewer.update(
+                    np.random.default_rng(9).uniform(10.0, 20.0, TOTAL_SOURCES)
+                )
+            refreshed = viewer.latched_clim
+            assert refreshed is not None
+            assert refreshed != first
+            assert refreshed[0] < refreshed[1] < refreshed[2]
+            assert viewer.brain._data["fmax"] == refreshed[2]
+        finally:
+            viewer.close()
+
+    def test_large_scale_jump_refreshes_early(self, anatomy):
+        """A large relative fmax change does not wait for the frame interval."""
+        viewer = CortexViewer(
+            config=_percentile_viewer_config(), src=anatomy.src
+        )
+        try:
+            viewer.update(np.random.default_rng(7).uniform(0.0, 1.0, TOTAL_SOURCES))
+            held = viewer.latched_clim
+            assert held is not None
+
+            viewer.update(np.random.default_rng(8).uniform(1e6, 2e6, TOTAL_SOURCES))
+            jumped = viewer.latched_clim
+            assert jumped is not None
+            assert jumped != held
+            assert viewer.brain._data["fmax"] == jumped[2]
+        finally:
+            viewer.close()
+
+    def test_gui_defaults_reach_the_renderer(self, anatomy):
+        """Production display config survives add_data (pial, no transparency)."""
+        from mne.surface import read_surface
+
+        viewer = CortexViewer(
+            config=VisualizationConfig(
+                subject="fsaverage",
+                surf="pial",
+                hemi="both",
+                colormap="hot",
+                smoothing_steps=1,
+                reduction="latest",
+                offscreen=True,
+                views="dorsal",
+                colorbar=True,
+                transparent=False,
+                clim={"kind": "percentile", "percentiles": [5.0, 50.0, 99.0]},
+            ),
+            src=anatomy.src,
+        )
+        try:
             viewer.update(np.linspace(0.0, 1.0, TOTAL_SOURCES))
             assert viewer.config.surf == "pial"
+            assert viewer.config.reduction == "latest"
+            assert viewer.config.smoothing_steps == 1
 
-            # the rendered mesh really is the folded pial surface, not the
-            # balloon-like inflated one we used before
             rendered = np.asarray(viewer.brain._layered_meshes["lh"]._vertices)
             surf_dir = viewer.subjects_dir / "fsaverage" / "surf"
             pial, _ = read_surface(str(surf_dir / "lh.pial"))
@@ -726,7 +777,7 @@ class TestPercentileLatching:
             assert np.array_equal(rendered, pial)
             assert not np.allclose(rendered, inflated, atol=1e-3)
 
-            assert viewer.brain._data["transparent"] is True
+            assert viewer.brain._data["transparent"] is False
             assert viewer.brain._scalar_bar is not None
             assert viewer.latched_clim is not None
         finally:
@@ -770,3 +821,113 @@ class TestCamera:
         bridge.close()
         with pytest.raises(VisualizationError):
             bridge.set_view("dorsal")
+
+
+# ---------------------------------------------------------------------------
+# Scientific correctness of the displayed map: vertices + intensity
+# ---------------------------------------------------------------------------
+
+
+class TestDisplayedScientificValues:
+    """The mesh must show the sLORETA values at the correct vertices.
+
+    Display transforms (``reduction``, colormap limits, smoothing) may
+    change how values look; they must never invent, rescale or relocate
+    the scientific source estimate.
+    """
+
+    def test_latest_reduction_is_last_scientific_sample(
+        self, viewer, real_estimate
+    ):
+        source_window, _inverse = real_estimate
+        config = VisualizationConfig(
+            subject="fsaverage",
+            surf="inflated",
+            hemi="both",
+            colormap="viridis",
+            smoothing_steps=1,
+            reduction="latest",
+            offscreen=True,
+            views="dorsal",
+        )
+        v = CortexViewer(config=config, src=viewer.source_space)
+        try:
+            v.update(source_window)
+            expected = np.asarray(source_window.data, dtype=float)[:, -1]
+            lh_n = v.hemisphere_vertices[0].size
+            assert np.array_equal(
+                np.asarray(v.brain._data["lh"]["array"], dtype=float),
+                expected[:lh_n],
+            )
+            assert np.array_equal(
+                np.asarray(v.brain._data["rh"]["array"], dtype=float),
+                expected[lh_n:],
+            )
+            # intensity is the scientific value — no extra gain/normalisation
+            assert np.allclose(expected, source_window.data[:, -1], rtol=0, atol=0)
+        finally:
+            v.close()
+
+    def test_displayed_argmax_vertex_matches_scientific_argmax(
+        self, viewer, real_estimate
+    ):
+        source_window, _inverse = real_estimate
+        config = VisualizationConfig(
+            subject="fsaverage",
+            surf="inflated",
+            hemi="both",
+            colormap="viridis",
+            smoothing_steps=0,
+            reduction="latest",
+            offscreen=True,
+            views="dorsal",
+        )
+        v = CortexViewer(config=config, src=viewer.source_space)
+        try:
+            v.update(source_window)
+            reduced = np.asarray(source_window.data, dtype=float)[:, -1]
+            sci_idx = int(np.argmax(np.abs(reduced)))
+            lh_n = v.hemisphere_vertices[0].size
+            lh_vertno, rh_vertno = v.hemisphere_vertices
+            if sci_idx < lh_n:
+                hemi, local = "lh", sci_idx
+                expected_vertex = int(lh_vertno[local])
+            else:
+                hemi, local = "rh", sci_idx - lh_n
+                expected_vertex = int(rh_vertno[local])
+
+            mesh_vals = np.asarray(v.brain._data[hemi]["array"], dtype=float)
+            mesh_idx = int(np.argmax(np.abs(mesh_vals)))
+            mesh_vertices = np.asarray(
+                v.brain._data[hemi]["vertices"], dtype=np.int64
+            )
+            assert int(mesh_vertices[mesh_idx]) == expected_vertex
+            # displayed peak intensity equals the scientific peak
+            assert mesh_vals[mesh_idx] == reduced[sci_idx]
+        finally:
+            v.close()
+
+    def test_reduce_source_window_does_not_alter_scientific_array(
+        self, real_estimate
+    ):
+        source_window, _inverse = real_estimate
+        original = np.asarray(source_window.data, dtype=float).copy()
+        for method in ("rms", "mean", "peak", "latest"):
+            out = reduce_source_window(original, method=method)
+            assert out.shape == (TOTAL_SOURCES,)
+        np.testing.assert_array_equal(original, source_window.data)
+
+    def test_vertices_reject_permuted_rows(self, viewer, real_estimate):
+        """A permuted vertex list must not be accepted (location integrity)."""
+        source_window, _inverse = real_estimate
+        lh, rh = source_window.vertices
+        bad_lh = lh[::-1].copy()
+        with pytest.raises(VisualizationError, match="do not match"):
+            viewer.update(
+                SourceWindow(
+                    data=source_window.data,
+                    times=source_window.times,
+                    t0=source_window.t0,
+                    vertices=(bad_lh, rh),
+                )
+            )

@@ -903,3 +903,23 @@ class TestLslIntegration:
             assert np.allclose(
                 a.source_estimate, b.source_estimate, rtol=1e-9, atol=1e-12
             )
+
+
+# ---------------------------------------------------------------------------
+# Memory: bounded result queue (low-RAM machines)
+# ---------------------------------------------------------------------------
+
+
+class TestResultQueueBounds:
+    def test_default_and_engine_queue_hold_at_most_four(
+        self, unit_engine, full_18
+    ) -> None:
+        """Each queued result is ~65 MB (8196x1000 float64): cap at 4."""
+        from brain_sloreta.realtime import DEFAULT_RESULT_QUEUE_SIZE
+
+        assert DEFAULT_RESULT_QUEUE_SIZE == 4
+        engine = make_engine(unit_engine, FakeSource())
+        try:
+            assert engine._results.maxsize == DEFAULT_RESULT_QUEUE_SIZE  # noqa: SLF001
+        finally:
+            engine.close()

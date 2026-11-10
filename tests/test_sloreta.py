@@ -265,3 +265,146 @@ class TestPreparedInverse:
         again = engine.estimate_window(window, t0=0.0)
         assert np.array_equal(first.data, again.data)
 
+    def test_kernel_cache_matches_stock_apply_inverse(
+        self,
+        engine: SloretaEngine,
+        planted_source: dict,
+        forward_cache_config: ScientificConfig,
+    ) -> None:
+        """Cached imaging-kernel path is bit-identical to stock MNE.
+
+        The first window builds the cache; later windows reuse it. Both
+        must match ``apply_inverse(prepared=False)`` exactly — no science
+        change, only redundant MNE bookkeeping removed.
+        """
+        from mne import EvokedArray
+        from mne.minimum_norm import apply_inverse
+
+        window = planted_source["sensor_data"]
+        # First window: builds the kernel cache (and must already match).
+        first = engine.estimate_window(window, t0=0.0)
+        assert engine.kernel_cached
+        # Second window: pure cache path.
+        second = engine.estimate_window(window, t0=0.1)
+        assert engine.kernel_cached
+
+        evoked = EvokedArray(window, engine._info, tmin=0.0, nave=1)
+        if evoked.proj is False and len(evoked.info["projs"]) > 0:
+            evoked.apply_proj()
+        reference = apply_inverse(
+            evoked,
+            engine._inverse_operator,
+            lambda2=forward_cache_config.lambda2,
+            method=forward_cache_config.inverse_method,
+            pick_ori=None,
+            prepared=True,
+        )
+        assert np.array_equal(first.data, np.asarray(reference.data))
+        assert np.array_equal(second.data, np.asarray(reference.data))
+        for got, want in zip(first.vertices, reference.vertices, strict=True):
+            assert np.array_equal(np.asarray(got), np.asarray(want))
+
+    def test_chunked_combine_matches_mne_bitwise(self) -> None:
+        """Orientation collapse must be bit-identical to mne.combine_xyz."""
+        from mne.minimum_norm.inverse import combine_xyz
+
+        from brain_sloreta.sloreta import _combine_xyz_chunked
+
+        rng = np.random.default_rng(42)
+        vec = rng.standard_normal((3 * 8196, 64))
+        expected = combine_xyz(vec)
+        got = _combine_xyz_chunked(vec)
+        assert np.array_equal(got, expected)
+
+    @pytest.mark.parametrize(
+        ("n_times", "chunk"),
+        [(7, 4), (1, 4), (200, 200), (201, 1), (64, 7)],
+    )
+    def test_chunked_combine_bitwise_across_chunk_shapes(
+        self, n_times: int, chunk: int
+    ) -> None:
+        """Partial/odd chunks never change a single float versus MNE."""
+        from mne.minimum_norm.inverse import combine_xyz
+
+        from brain_sloreta.sloreta import _combine_xyz_chunked
+
+        rng = np.random.default_rng(7)
+        vec = rng.standard_normal((3 * 8196, n_times))
+        assert np.array_equal(
+            _combine_xyz_chunked(vec, chunk=chunk), combine_xyz(vec)
+        )
+
+    def test_chunked_combine_rejects_bad_shapes(self) -> None:
+        from brain_sloreta.sloreta import _combine_xyz_chunked
+
+        with pytest.raises(SloretaError, match="3N"):
+            _combine_xyz_chunked(np.zeros((10, 8)))
+        with pytest.raises(SloretaError, match="chunk"):
+            _combine_xyz_chunked(np.zeros((12, 8)), chunk=0)
+
+
+class TestMemoryErrorHandling:
+    def test_oom_never_retries_stock_apply_inverse(
+        self,
+        engine: SloretaEngine,
+        planted_source: dict,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """MemoryError must raise SloretaError without a stock retry.
+
+        A second apply_inverse would allocate another full kernel solution
+        (~197 MB) — on a low-RAM machine that turns one OOM window into a
+        crash spiral.
+        """
+        import brain_sloreta.sloreta as sloreta_mod
+
+        stock_calls: list[int] = []
+
+        def stock_spy(*args: object, **kwargs: object) -> object:
+            stock_calls.append(1)
+            raise AssertionError(
+                "stock apply_inverse must not be retried on MemoryError"
+            )
+
+        def oom(*args: object, **kwargs: object) -> object:
+            raise MemoryError("simulated OOM")
+
+        monkeypatch.setattr(sloreta_mod, "apply_inverse", stock_spy)
+        monkeypatch.setattr(engine, "_apply_from_cache", oom)
+
+        with pytest.raises(SloretaError, match="out of memory"):
+            engine.estimate_window(planted_source["sensor_data"])
+        assert stock_calls == []
+
+    def test_non_memory_failure_keeps_stock_fallback(
+        self,
+        engine: SloretaEngine,
+        planted_source: dict,
+        forward_cache_config: ScientificConfig,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Non-OOM cache failures still fall back to stock MNE (bitwise)."""
+        from mne import EvokedArray
+        from mne.minimum_norm import apply_inverse as stock
+
+        def broken(*args: object, **kwargs: object) -> object:
+            raise RuntimeError("simulated cache bug")
+
+        # Build the stock reference BEFORE breaking the cache path.
+        window = planted_source["sensor_data"]
+        evoked = EvokedArray(window, engine._info, tmin=0.0, nave=1)
+        if evoked.proj is False and len(evoked.info["projs"]) > 0:
+            evoked.apply_proj()
+        reference = stock(
+            evoked,
+            engine._inverse_operator,
+            lambda2=forward_cache_config.lambda2,
+            method=forward_cache_config.inverse_method,
+            pick_ori=None,
+            prepared=True,
+        )
+
+        monkeypatch.setattr(engine, "_apply_from_cache", broken)
+        result = engine.estimate_window(window, t0=0.0)
+        assert np.array_equal(result.data, np.asarray(reference.data))
+

@@ -117,10 +117,45 @@ class FakeReceiver:
         self.closed = True
 
 
-def make_result(anatomy, entry: StreamEntry | None = None) -> ConnectResult:
+class FakeDisplayInlet:
+    """Stand-in for the object returned by ``receiver.open_display_inlet``."""
+
+    def __init__(self, chunks: list[CommonEEG] | None = None) -> None:
+        self._chunks = list(chunks or [])
+        self.closed = False
+        self.n_pulls = 0
+
+    def pull(self, timeout: float = 0.0) -> CommonEEG | None:
+        self.n_pulls += 1
+        if self._chunks:
+            return self._chunks.pop(0)
+        return None
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class DisplayFakeReceiver(FakeReceiver):
+    """FakeReceiver that offers a display inlet (smooth-EEG path)."""
+
+    def __init__(self, chunks: list[CommonEEG] | None = None) -> None:
+        super().__init__()
+        self.display_inlet = FakeDisplayInlet(chunks)
+        self.display_opens = 0
+
+    def open_display_inlet(self, timeout: float | None = None) -> FakeDisplayInlet:
+        self.display_opens += 1
+        return self.display_inlet
+
+
+def make_result(
+    anatomy,
+    entry: StreamEntry | None = None,
+    receiver: FakeReceiver | None = None,
+) -> ConnectResult:
     return ConnectResult(
         entry=entry or make_entry(),
-        receiver=FakeReceiver(),
+        receiver=receiver if receiver is not None else FakeReceiver(),
         probe_eeg=make_probe_eeg(),
         report=make_report(),
         sloreta=object(),
@@ -586,6 +621,8 @@ class TestStartStopLifecycle:
         patch_discovery(monkeypatch, streams=[make_entry()])
         refresh_and_wait(window)
         connect_and_wait(window)
+        # FakeReceiver has no display inlet → the engine-tap slot path
+        assert window._display_inlet is None  # noqa: SLF001
         window.start_acquisition()
         assert window.run_tick_active
 
@@ -596,6 +633,252 @@ class TestStartStopLifecycle:
 
         window.stop_acquisition()
         assert window.state is AppState.READY
+
+    def test_display_inlet_drives_plot_and_closes_on_disconnect(
+        self, qapp, offscreen_viz_config, anatomy, monkeypatch
+    ):
+        """A receiver with a display inlet: smooth path + lifecycle."""
+        chunks = [make_probe_eeg(), make_probe_eeg()]
+        receiver = DisplayFakeReceiver(chunks)
+        window = MainWindow(
+            viz_config=offscreen_viz_config,
+            engine_factory=make_engine_factory([]),
+            connect_factory=make_connect_factory(
+                [], lambda entry: make_result(anatomy, entry, receiver=receiver)
+            ),
+        )
+        try:
+            patch_discovery(monkeypatch, streams=[make_entry()])
+            refresh_and_wait(window)
+            connect_and_wait(window)
+            # the display inlet opens with the session (connect time)
+            assert window._display_inlet is receiver.display_inlet  # noqa: SLF001
+            assert receiver.display_opens == 1
+            assert not window._display_produced  # noqa: SLF001
+
+            window.start_acquisition()
+            assert window.run_tick_active
+            wait_until(lambda: window.eeg_plot.n_pushed >= 1, 5.0, window,
+                       "display-driven EEG push")
+            assert receiver.display_inlet.n_pulls > 0
+            assert window._display_produced  # noqa: SLF001
+
+            # once the display works the engine-tap slot is never taken
+            slot_chunk = make_probe_eeg()
+            window._eeg_slot.offer(slot_chunk)  # noqa: SLF001
+            wait_until(lambda: window.eeg_plot.n_pushed >= 2, 5.0, window,
+                       "second display push")
+            assert window._eeg_slot.take() is slot_chunk  # noqa: SLF001
+
+            # STOP keeps the session-scoped inlet (backlog for re-START)
+            window.stop_acquisition()
+            assert window.state is AppState.READY
+            assert window._display_inlet is receiver.display_inlet  # noqa: SLF001
+            assert not receiver.display_inlet.closed
+
+            # DISCONNECT releases it
+            window.disconnect_stream()
+            assert window.state is AppState.DISCONNECTED
+            assert receiver.display_inlet.closed
+            assert window._display_inlet is None  # noqa: SLF001
+        finally:
+            window.shutdown()
+            window.close()
+
+    def test_display_inlet_open_failure_falls_back_to_tap(
+        self, env, monkeypatch
+    ):
+        """A receiver whose display inlet raises uses the engine tap."""
+        window = env.window
+
+        def boom(self, timeout=None):
+            raise RuntimeError("display unavailable")
+
+        monkeypatch.setattr(
+            FakeReceiver, "open_display_inlet", boom, raising=False
+        )
+        patch_discovery(monkeypatch, streams=[make_entry()])
+        refresh_and_wait(window)
+        connect_and_wait(window)  # failure is caught, state stays READY
+        assert window._display_inlet is None  # noqa: SLF001
+
+        window.start_acquisition()
+        assert window.run_tick_active
+        window._eeg_slot.offer(make_probe_eeg())  # noqa: SLF001
+        wait_until(lambda: window.eeg_plot.n_pushed >= 1, 5.0, window,
+                   "tap fallback push")
+        window.stop_acquisition()
+        assert window.state is AppState.READY
+
+    def test_run_tick_pushes_eeg_before_cortex_pump(self, env, monkeypatch):
+        """EEG is presented first; cortex pump is rate-limited and drains queue."""
+        window = env.window
+        patch_discovery(monkeypatch, streams=[make_entry()])
+        refresh_and_wait(window)
+        connect_and_wait(window)
+        window.start_acquisition()
+        assert window.run_tick_active
+        # Drive the tick by hand so the QTimer cannot race the spies.
+        window._run_timer.stop()
+
+        order: list[str] = []
+        original_push = window.eeg_plot.push
+        original_pump = window._bridge.pump
+        original_drain = window._bridge.drain
+
+        def spy_push(chunk):
+            order.append("eeg")
+            return original_push(chunk)
+
+        def spy_pump():
+            order.append("pump")
+            return original_pump()
+
+        def spy_drain():
+            order.append("drain")
+            return original_drain()
+
+        window.eeg_plot.push = spy_push
+        window._bridge.pump = spy_pump
+        window._bridge.drain = spy_drain
+
+        window._eeg_slot.offer(make_probe_eeg())  # noqa: SLF001
+        # Force a pending cortex result so the tick will consider a pump.
+        from brain_sloreta.visualization import TOTAL_SOURCES
+
+        window._bridge.on_result(np.ones(TOTAL_SOURCES))
+        window._last_cortex_pump_perf = 0.0
+
+        # First eligible tick: EEG before any cortex work.
+        window._on_run_tick()
+        assert order[0] == "eeg"
+        assert "drain" in order
+        # pump may be rate-limited on a later tick, but EEG must never be
+        # starved behind a long VTK render.
+        if "pump" in order:
+            assert order.index("eeg") < order.index("pump")
+
+        # Immediate second tick: drain still runs; pump may be skipped.
+        order.clear()
+        window._bridge.on_result(np.ones(TOTAL_SOURCES) * 2.0)
+        window._eeg_slot.offer(make_probe_eeg())  # noqa: SLF001
+        window._on_run_tick()
+        assert order[0] == "eeg"
+        assert "drain" in order
+
+        window._run_timer.start()
+        window.stop_acquisition()
+        assert window.state is AppState.READY
+
+    def test_rate_label_updates_after_pump(self, env, monkeypatch):
+        window = env.window
+        patch_discovery(monkeypatch, streams=[make_entry()])
+        refresh_and_wait(window)
+        connect_and_wait(window)
+        window.start_acquisition()
+        assert "Hz" in window.rate_label.text()
+
+        from brain_sloreta.visualization import TOTAL_SOURCES
+
+        window._bridge.on_result(np.ones(TOTAL_SOURCES))
+        window._last_cortex_pump_perf = 0.0
+        window._on_run_tick()
+        text = window.rate_label.text()
+        assert "sci" in text and "viz" in text and "Hz" in text
+
+        window.stop_acquisition()
+        assert window.state is AppState.READY
+
+    def test_viz_oom_skips_frame_and_keeps_running(self, env, monkeypatch):
+        """A single visualization OOM drops the frame — never fails the run."""
+        window = env.window
+        patch_discovery(monkeypatch, streams=[make_entry()])
+        refresh_and_wait(window)
+        connect_and_wait(window)
+        window.start_acquisition()
+        window._run_timer.stop()  # drive ticks by hand (no timer race)
+
+        from brain_sloreta.visualization import TOTAL_SOURCES
+
+        def oom_pump():
+            raise MemoryError("simulated VTK OOM")
+
+        window._bridge.pump = oom_pump
+        window._bridge.on_result(np.ones(TOTAL_SOURCES))
+
+        for attempt in range(1, 4):
+            window._last_cortex_pump_perf = 0.0
+            window._on_run_tick()
+            assert window.state is AppState.RUNNING, window.last_error
+            assert window._viz_consecutive_failures == attempt
+            # a fresh pending frame each attempt (engine keeps producing)
+            window._bridge.on_result(np.ones(TOTAL_SOURCES))
+
+        window.stop_acquisition()
+        assert window.state is AppState.READY
+
+    def test_viz_failure_counter_resets_on_success(self, env, monkeypatch):
+        """One failed frame then a good frame clears the failure streak."""
+        window = env.window
+        patch_discovery(monkeypatch, streams=[make_entry()])
+        refresh_and_wait(window)
+        connect_and_wait(window)
+        window.start_acquisition()
+        window._run_timer.stop()
+
+        from brain_sloreta.visualization import TOTAL_SOURCES
+
+        original_pump = window._bridge.pump
+
+        def oom_pump():
+            raise MemoryError("simulated VTK OOM")
+
+        window._bridge.pump = oom_pump
+        window._bridge.on_result(np.ones(TOTAL_SOURCES))
+        window._last_cortex_pump_perf = 0.0
+        window._on_run_tick()
+        assert window._viz_consecutive_failures == 1
+        assert window.state is AppState.RUNNING
+
+        # good frame: real pump renders, streak resets
+        window._bridge.pump = original_pump
+        window._bridge.on_result(np.ones(TOTAL_SOURCES))
+        window._last_cortex_pump_perf = 0.0
+        window._on_run_tick()
+        assert window._viz_consecutive_failures == 0
+        assert window.state is AppState.RUNNING
+
+        window.stop_acquisition()
+        assert window.state is AppState.READY
+
+    def test_viz_fails_run_after_consecutive_limit(self, env, monkeypatch):
+        """The 5th consecutive visualization failure surfaces as ERROR."""
+        window = env.window
+        patch_discovery(monkeypatch, streams=[make_entry()])
+        refresh_and_wait(window)
+        connect_and_wait(window)
+        window.start_acquisition()
+        window._run_timer.stop()
+
+        from brain_sloreta.gui.main_window import VIZ_FAILURE_LIMIT
+        from brain_sloreta.visualization import TOTAL_SOURCES
+
+        def oom_pump():
+            raise MemoryError("simulated VTK OOM")
+
+        window._bridge.pump = oom_pump
+        window._bridge.on_result(np.ones(TOTAL_SOURCES))
+
+        for attempt in range(1, VIZ_FAILURE_LIMIT):
+            window._last_cortex_pump_perf = 0.0
+            window._on_run_tick()
+            assert window.state is AppState.RUNNING, window.last_error
+
+        window._last_cortex_pump_perf = 0.0
+        window._on_run_tick()
+        assert window.state is AppState.ERROR
+        assert "Visualization update failed" in window.last_error
+        assert not window.run_tick_active
 
 
 # ---------------------------------------------------------------------------

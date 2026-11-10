@@ -88,8 +88,10 @@ DEFAULT_BUFFER_CAPACITY: int = 16384
 DEFAULT_POLL_TIMEOUT: float = 0.05
 
 #: Default capacity of the result queue (results are dropped oldest-first
-#: if a consumer falls further behind than this).
-DEFAULT_RESULT_QUEUE_SIZE: int = 256
+#: if a consumer falls further behind than this). Each result can be a full
+#: ``(8196, 1000)`` float64 source estimate (~65 MB); 4 slots bound the
+#: worst-case backlog to ~260 MB on low-RAM machines.
+DEFAULT_RESULT_QUEUE_SIZE: int = 4
 
 
 class RealtimeError(RuntimeError):

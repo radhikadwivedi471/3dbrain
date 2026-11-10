@@ -42,7 +42,9 @@ from PySide6.QtWidgets import (
 )
 
 from brain_sloreta.config import ScientificConfig, default_config
+from brain_sloreta.eeg import CommonEEG
 from brain_sloreta.logging_setup import get_logger
+from brain_sloreta.lsl_replay import DisplayInlet
 from brain_sloreta.realtime import LslStreamSource, RealtimeEngine
 from brain_sloreta.visualization import (
     CortexViewer,
@@ -73,8 +75,51 @@ from brain_sloreta.gui.workers import (
 
 logger = get_logger("gui.main")
 
-#: Run-tick interval (ms): pumps the latest cortex estimate and EEG chunk.
+#: Run-tick interval (ms): EEG push every tick; cortex pump rate-limited.
 RUN_TICK_MS = 30
+
+#: Minimum seconds between cortex VTK renders on the GUI thread.
+CORTEX_PUMP_MIN_INTERVAL_S = 0.10
+
+#: Consecutive visualization failures (e.g. VTK out-of-memory) before the
+#: run is failed; a single OOM only skips that frame — EEG and the
+#: scientific engine keep running.
+VIZ_FAILURE_LIMIT = 5
+
+#: Free physical RAM (MiB) below which START logs a low-memory warning.
+LOW_RAM_WARN_MB = 600.0
+
+
+def _available_ram_mb() -> float | None:
+    """Best-effort free physical RAM in MiB (``None`` when unavailable)."""
+    import ctypes
+    import platform
+
+    if platform.system() != "Windows":
+        return None
+    try:
+        class _MemoryStatusEx(ctypes.Structure):
+            _fields_ = [
+                ("dwLength", ctypes.c_ulong),
+                ("dwMemoryLoad", ctypes.c_ulong),
+                ("ullTotalPhys", ctypes.c_ulonglong),
+                ("ullAvailPhys", ctypes.c_ulonglong),
+                ("ullTotalPageFile", ctypes.c_ulonglong),
+                ("ullAvailPageFile", ctypes.c_ulonglong),
+                ("ullTotalVirtual", ctypes.c_ulonglong),
+                ("ullAvailVirtual", ctypes.c_ulonglong),
+                ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+            ]
+
+        status = _MemoryStatusEx()
+        status.dwLength = ctypes.sizeof(_MemoryStatusEx)
+        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(
+            ctypes.byref(status)
+        ):
+            return None
+        return float(status.ullAvailPhys) / (1024.0 * 1024.0)
+    except Exception:  # noqa: BLE001 - diagnostics never block START
+        return None
 
 
 def _default_engine_factory(
@@ -130,20 +175,24 @@ class MainWindow(QMainWindow):
             subject="fsaverage",
             surf="pial",
             hemi="both",
-            colormap="hot",
-            smoothing_steps=5,
-            reduction="rms",
+            # sLORETA standard spectrum: dark blue (min) → cyan → green →
+            # yellow → red (max); "hot" (black-red-white) is not the
+            # sLORETA/eLORETA convention
+            colormap="jet",
+            # MNE's own default (add_data None → 7): 1 left every mesh
+            # vertex its raw value — a speckled "dots" look
+            smoothing_steps=7,
+            # display transform only: end-of-window sample, not a science change
+            reduction="latest",
             offscreen=False,
             views="dorsal",
             # the panel header carries the compact unnumbered scale strip
             # (ColorScaleBar); MNE's own scalar bar is far too wide and
             # labels its ticks with numbers nobody reads here
             colorbar=False,
-            transparent=True,
-            # latched on the first estimate: a stable scale with visible
-            # gradation, instead of a per-frame min/max that flattens the
-            # whole cortex into one colour
-            clim={"kind": "percentile", "percentiles": [10.0, 60.0, 99.5]},
+            transparent=False,
+            # percentile scale held between refreshes (not first-frame latch)
+            clim={"kind": "percentile", "percentiles": [5.0, 50.0, 99.0]},
         )
         self._engine_factory = engine_factory or _default_engine_factory
         self._connect_factory = connect_factory or ConnectWorker
@@ -159,6 +208,10 @@ class MainWindow(QMainWindow):
         self._connect_worker: ConnectWorker | None = None
         self._shutting_down = False
         self._last_error = ""
+        self._last_cortex_pump_perf: float = 0.0
+        self._run_started_perf: float | None = None
+        self._viz_pump_count_at_start: int = 0
+        self._viz_consecutive_failures: int = 0
 
         # -- state machine ------------------------------------------------
         self._machine = StateMachine(
@@ -167,6 +220,9 @@ class MainWindow(QMainWindow):
 
         # -- presentation-only EEG tap ------------------------------------
         self._eeg_slot = LatestEegSlot()
+        # GUI-owned second LSL inlet for smooth display; None → engine tap
+        self._display_inlet: DisplayInlet | None = None
+        self._display_produced = False
 
         self._build_ui()
         self._sync_actions()
@@ -275,9 +331,19 @@ class MainWindow(QMainWindow):
         else:
             self.view_top_button.setChecked(True)
         self.cortex_scale = ColorScaleBar(self._viz_config.colormap)
+        self.rate_label = QLabel("sci – Hz · viz – Hz")
+        self.rate_label.setObjectName("rateReadout")
+        self.rate_label.setToolTip(
+            "Measured scientific update rate and cortex render rate"
+        )
         cortex_header = _panel_header(
             "SOURCE ESTIMATE · sLORETA",
-            trailing=(self.view_top_button, self.view_side_button, self.cortex_scale),
+            trailing=(
+                self.view_top_button,
+                self.view_side_button,
+                self.rate_label,
+                self.cortex_scale,
+            ),
         )
         cortex_box.addWidget(cortex_header)
         self.cortex_host = CortexHost()
@@ -322,7 +388,7 @@ class MainWindow(QMainWindow):
             lambda: self._set_cortex_view("lateral")
         )
 
-        # single run tick: cortex pump + EEG presentation
+        # single run tick: EEG first every tick; cortex pump rate-limited
         self._run_timer = QTimer(self)
         self._run_timer.setInterval(RUN_TICK_MS)
         self._run_timer.timeout.connect(self._on_run_tick)
@@ -451,6 +517,7 @@ class MainWindow(QMainWindow):
         logger.error("GUI error: %s", message)
         self._last_error = message
         self._run_timer.stop()
+        self._close_display_inlet()
         engine = self._engine
         if engine is not None and engine.is_running:
             try:
@@ -596,6 +663,13 @@ class MainWindow(QMainWindow):
         self.eeg_plot.configure(
             list(result.probe_eeg.ch_names), float(result.probe_eeg.sfreq)
         )
+        # Smooth EEG display: open the GUI-owned second LSL inlet with the
+        # session (it buffers the same backlog the science inlet does) so
+        # the plot pulls at run-tick cadence (~30 ms) instead of waiting
+        # for the engine worker's science pulls (350 ms+ under sLORETA
+        # load). Receivers without the method (fakes) and open failures
+        # fall back to the engine-tap slot.
+        self._open_display_inlet(result)
         self._sync_pager()
         self._go(AppState.READY)
 
@@ -645,6 +719,18 @@ class MainWindow(QMainWindow):
         if result is None or bridge is None:
             self._fail("internal state lost — reconnect required.")
             return
+        free_mb = _available_ram_mb()
+        if free_mb is not None and free_mb < LOW_RAM_WARN_MB:
+            logger.warning(
+                "Low free memory before START: %.0f MiB available "
+                "(threshold %.0f MiB); visualization frames may be "
+                "skipped under pressure.",
+                free_mb,
+                LOW_RAM_WARN_MB,
+            )
+        if self._display_inlet is None:
+            # retry an inlet that failed to open at connect time
+            self._open_display_inlet(result)
         try:
             tapped = TappedSampleSource(
                 LslStreamSource(result.receiver), self._eeg_slot
@@ -662,6 +748,13 @@ class MainWindow(QMainWindow):
             return
         self._engine = engine
         self.eeg_plot.clear()
+        self._run_started_perf = time.perf_counter()
+        self._viz_pump_count_at_start = (
+            bridge.n_pumped if bridge is not None else 0
+        )
+        self._last_cortex_pump_perf = 0.0
+        self._viz_consecutive_failures = 0
+        self.rate_label.setText("sci – Hz · viz – Hz")
         self._go(AppState.RUNNING)
         self._run_timer.start()
 
@@ -722,6 +815,7 @@ class MainWindow(QMainWindow):
     def _reset_session(self) -> None:
         """Release engine/receiver/workers; keep the persistent viewer."""
         self._run_timer.stop()
+        self._close_display_inlet()
         engine = self._engine
         self._engine = None
         if engine is not None:
@@ -749,6 +843,53 @@ class MainWindow(QMainWindow):
     # Run tick (GUI thread): visualization pump + EEG presentation
     # ------------------------------------------------------------------
 
+    def _open_display_inlet(self, result: ConnectResult) -> None:
+        """Open the GUI-owned display inlet (session-scoped, optional)."""
+        if self._display_inlet is not None:
+            return
+        opener = getattr(result.receiver, "open_display_inlet", None)
+        if not callable(opener):
+            return
+        try:
+            self._display_inlet = opener(timeout=2.0)
+            self._display_produced = False
+        except Exception as exc:  # noqa: BLE001 - display is optional
+            logger.warning(
+                "Display inlet unavailable (%s); using engine tap.", exc
+            )
+            self._display_inlet = None
+
+    def _next_display_chunk(self) -> CommonEEG | None:
+        """Newest EEG chunk: GUI display inlet when active, else engine tap.
+
+        The display inlet pulls at tick cadence (~30 ms latency) instead
+        of waiting for the engine worker's science pulls (350 ms+ under
+        load). Until the display proves it works (it may have opened
+        after the stream already ended), the engine tap serves as
+        fallback — once the display produces a chunk the slot is never
+        taken again, so the same samples can never be pushed twice.
+        """
+        inlet = self._display_inlet
+        if inlet is None:
+            return self._eeg_slot.take()
+        chunk = inlet.pull(timeout=0.0)
+        if chunk is not None:
+            self._display_produced = True
+            return chunk
+        if not self._display_produced:
+            return self._eeg_slot.take()
+        return None
+
+    def _close_display_inlet(self) -> None:
+        """Close the GUI display inlet (idempotent, never raises)."""
+        inlet = self._display_inlet
+        self._display_inlet = None
+        if inlet is not None:
+            try:
+                inlet.close()
+            except Exception:  # noqa: BLE001 - best effort
+                pass
+
     def _on_run_tick(self) -> None:
         if self._shutting_down:
             return
@@ -758,16 +899,58 @@ class MainWindow(QMainWindow):
         if engine is not None and engine.error is not None:
             self._fail(f"Realtime loop failed: {engine.error!r}")
             return
+
+        # 1. EEG presentation first so a slow cortex render cannot starve it.
+        chunk = self._next_display_chunk()
+        if chunk is not None:
+            self.eeg_plot.push(chunk)
+
+        # 2. Always release queued engine results (each holds a full
+        #    source-estimate array). Render only when pending and within
+        #    the cortex budget — VTK blocks the GUI thread.
         bridge = self._bridge
         if bridge is not None:
             try:
-                bridge.pump()  # Phase 9.5: drains the engine queue as well
-            except Exception as exc:  # noqa: BLE001 - visualization failure
-                self._fail(f"Visualization update failed: {exc}")
-                return
-        chunk = self._eeg_slot.take()
-        if chunk is not None:
-            self.eeg_plot.push(chunk)
+                bridge.drain()
+            except Exception as exc:  # noqa: BLE001 - queue release is best-effort
+                logger.debug("Bridge drain failed: %s", exc)
+            if bridge.pending_count > 0:
+                now = time.perf_counter()
+                if now - self._last_cortex_pump_perf >= CORTEX_PUMP_MIN_INTERVAL_S:
+                    self._last_cortex_pump_perf = now
+                    try:
+                        bridge.pump()  # Phase 9.5: GUI-thread VTK only
+                    except Exception as exc:  # noqa: BLE001 - e.g. VTK OOM
+                        self._viz_consecutive_failures += 1
+                        logger.warning(
+                            "Visualization update failed (%d/%d): %s",
+                            self._viz_consecutive_failures,
+                            VIZ_FAILURE_LIMIT,
+                            exc,
+                        )
+                        if self._viz_consecutive_failures >= VIZ_FAILURE_LIMIT:
+                            self._fail(f"Visualization update failed: {exc}")
+                        # Recoverable: this frame is dropped (pump already
+                        # consumed pending); EEG + engine keep running.
+                        return
+                    self._viz_consecutive_failures = 0
+                    self._update_rate_readout(now)
+
+    def _update_rate_readout(self, now: float | None = None) -> None:
+        """Refresh the compact sci/viz Hz label (presentation only)."""
+        engine = self._engine
+        bridge = self._bridge
+        started = self._run_started_perf
+        if engine is None or bridge is None or started is None:
+            return
+        now = time.perf_counter() if now is None else now
+        elapsed = now - started
+        if elapsed <= 0.0:
+            return
+        stats = engine.stats
+        sci_hz = stats.n_updates / elapsed
+        viz_hz = (bridge.n_pumped - self._viz_pump_count_at_start) / elapsed
+        self.rate_label.setText(f"sci {sci_hz:.1f} Hz · viz {viz_hz:.1f} Hz")
 
     # ------------------------------------------------------------------
     # Shutdown
@@ -785,6 +968,7 @@ class MainWindow(QMainWindow):
             return
         self._shutting_down = True
         self._run_timer.stop()
+        self._close_display_inlet()
 
         # 1. realtime (joins the engine worker thread)
         engine = self._engine

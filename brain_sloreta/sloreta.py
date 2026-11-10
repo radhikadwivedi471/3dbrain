@@ -6,18 +6,62 @@ Model preparation never happens here (master spec sections 11–12).
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 
 import mne
 import numpy as np
 from mne import Evoked, EvokedArray
+from mne._fiff.constants import FIFF
 from mne.minimum_norm import apply_inverse, prepare_inverse_operator
+from mne.minimum_norm.inverse import (
+    _assemble_kernel,
+    _check_ch_names,
+    _pick_channels_inverse_operator,
+    _subject_from_inverse,
+)
+from mne.source_estimate import _get_src_type, _make_stc
 from numpy.typing import NDArray
 
 from brain_sloreta.config import ScientificConfig, default_config
 from brain_sloreta.logging_setup import get_logger
 
 logger = get_logger("sloreta")
+
+#: MNE inverse path logs an INFO line per window; keep the app log readable.
+_MNE_INVERSE_LOGGER = "mne.minimum_norm.inverse"
+
+#: Time columns per chunk in the sequential orientation collapse. Keeps
+#: the squaring/accumulating temporaries small (peak ~16 MB instead of a
+#: full 3N×T block) without changing any arithmetic.
+_COMBINE_TIME_CHUNK = 200
+
+
+def _combine_xyz_chunked(
+    vec: NDArray[np.floating],
+    chunk: int = _COMBINE_TIME_CHUNK,
+) -> NDArray[np.floating]:
+    """``mne.combine_xyz`` math over bounded time slices.
+
+    Every output element is ``sqrt(x²+y²+z²)`` computed from the same three
+    inputs in the same operation order as MNE's sequential ``+=`` chain over
+    the full array; chunking only splits independent time columns, so the
+    result is bit-identical while the peak temporary is one chunk instead
+    of the whole ``(3N, T)`` block.
+    """
+    if vec.ndim != 2 or vec.shape[0] % 3 != 0:
+        raise SloretaError(f"expected 3N×T orientation block, got {vec.shape}")
+    if chunk < 1:
+        raise SloretaError(f"chunk must be >= 1, got {chunk}")
+    n_times = vec.shape[1]
+    out = np.empty((vec.shape[0] // 3, n_times), dtype=vec.dtype)
+    for t0 in range(0, n_times, chunk):
+        t1 = min(t0 + chunk, n_times)
+        comb = vec[0::3, t0:t1] ** 2
+        comb += vec[1::3, t0:t1] ** 2
+        comb += vec[2::3, t0:t1] ** 2
+        out[:, t0:t1] = np.sqrt(comb)
+    return out
 
 
 class SloretaError(RuntimeError):
@@ -86,6 +130,10 @@ class SloretaEngine:
         #: ``nave`` the operator is prepared with, so they cannot drift apart.
         self._nave = 1
         self._prepared = self._prepare_inverse()
+        #: Cached imaging kernel ``(sel, K, noise_norm, vertno, source_nn)``
+        #: after the first window — same matrices MNE would rebuild each call.
+        self._kernel_cache: tuple | None = None
+        logging.getLogger(_MNE_INVERSE_LOGGER).setLevel(logging.WARNING)
 
     @property
     def ch_names(self) -> tuple[str, ...]:
@@ -104,6 +152,11 @@ class SloretaEngine:
         ``False`` means MNE prepares it on every window (per-window fallback).
         """
         return self._prepared
+
+    @property
+    def kernel_cached(self) -> bool:
+        """True once the imaging kernel has been assembled for reuse."""
+        return self._kernel_cache is not None
 
     def _prepare_inverse(self) -> bool:
         """Derive the inverse operator once instead of on every window.
@@ -186,18 +239,97 @@ class SloretaEngine:
         # MNE >= 1.11: pick_ori must be None, 'normal' or 'vector'.
         # With a loose-orientation (0.2) surface inverse, pick_ori=None
         # returns the standard scalar estimate per cortical source.
+        if not self._prepared:
+            try:
+                return apply_inverse(
+                    evoked,
+                    self._inverse_operator,
+                    lambda2=self._lambda2,
+                    method=self._method,
+                    pick_ori=None,
+                    prepared=False,
+                )
+            except Exception as exc:
+                raise SloretaError(
+                    f"sLORETA inverse application failed: {exc}"
+                ) from exc
         try:
-            stc = apply_inverse(
-                evoked,
-                self._inverse_operator,
-                lambda2=self._lambda2,
-                method=self._method,
-                pick_ori=None,
-                prepared=self._prepared,
-            )
+            if self._kernel_cache is None:
+                self._kernel_cache = self._assemble_kernel_cache(evoked)
+            return self._apply_from_cache(evoked)
+        except MemoryError:
+            # Never retry through stock apply_inverse on OOM: it would
+            # allocate a second full kernel solution (~197 MB) and turn one
+            # out-of-memory window into a crash spiral on low-RAM machines.
+            self._kernel_cache = None
+            raise SloretaError(
+                "sLORETA inverse application ran out of memory"
+            ) from None
         except Exception as exc:
-            raise SloretaError(f"sLORETA inverse application failed: {exc}") from exc
-        return stc
+            # Any cache/path problem falls back to stock MNE (bit-identical
+            # math) rather than failing a scientific window.
+            logger.warning(
+                "Cached inverse apply failed (%s); using stock apply_inverse.",
+                exc,
+            )
+            self._kernel_cache = None
+            try:
+                return apply_inverse(
+                    evoked,
+                    self._inverse_operator,
+                    lambda2=self._lambda2,
+                    method=self._method,
+                    pick_ori=None,
+                    prepared=True,
+                )
+            except Exception as exc2:
+                raise SloretaError(
+                    f"sLORETA inverse application failed: {exc2}"
+                ) from exc2
+
+    def _assemble_kernel_cache(self, evoked: Evoked) -> tuple:
+        """Assemble the imaging kernel once (same matrices as MNE)."""
+        inv = self._inverse_operator
+        _check_ch_names(inv, evoked.info)
+        sel = _pick_channels_inverse_operator(list(evoked.ch_names), inv)
+        K, noise_norm, vertno, source_nn = _assemble_kernel(
+            inv, None, self._method, None, use_cps=True
+        )
+        return sel, K, noise_norm, vertno, source_nn
+
+    def _apply_from_cache(self, evoked: Evoked) -> mne.SourceEstimate:
+        """Apply the cached kernel with the same math as MNE's path.
+
+        Skips only the residual-variance bookkeeping that MNE always
+        computes for logging when ``return_residual=False`` — that path
+        never enters the returned ``SourceEstimate``.
+        """
+        assert self._kernel_cache is not None
+        sel, K, noise_norm, vertno, source_nn = self._kernel_cache
+        inv = self._inverse_operator
+        _check_ch_names(inv, evoked.info)
+        data = np.asarray(evoked.data, dtype=float)[sel]
+        sol = np.dot(K, data)
+        # Same free-ori rule as MNE: combine XYZ unless pick_ori == "normal".
+        is_free_ori = inv["source_ori"] == FIFF.FIFFV_MNE_FREE_ORI
+        if is_free_ori:
+            sol = _combine_xyz_chunked(sol)
+        if noise_norm is not None:
+            sol = sol * noise_norm
+        tstep = 1.0 / evoked.info["sfreq"]
+        tmin = float(evoked.times[0])
+        subject = _subject_from_inverse(inv)
+        src_type = _get_src_type(inv["src"], vertno)
+        return _make_stc(
+            sol,
+            vertno,
+            tmin=tmin,
+            tstep=tstep,
+            subject=subject,
+            vector=False,
+            source_nn=source_nn,
+            src_type=src_type,
+        )
 
 
 def preprocess_window(
