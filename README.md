@@ -8,6 +8,60 @@ https://github.com/user-attachments/assets/f1ea9f3d-e170-415a-aaf4-231b0bf06100
 
 
 
+## Introduction
+
+**brain-sloreta** answers one question: *given EEG recorded on the scalp,
+where in the brain is it coming from?* It answers it continuously —
+every 0.25 s of new data it recomputes an sLORETA source image over the
+latest 2-second window of EEG, so the cortical display next to the raw
+EEG traces stays live while the recording runs.
+
+Data can enter two ways, and both flow through the exact same pipeline:
+
+* **Recorded data** — any BrainVision recording (`.vhdr/.eeg/.vmrk`);
+  `examples\stream_recording.py` publishes it over LSL like a real
+  device, optionally cycling through a whole folder (`--cycle`).
+* **Live hardware** — any acquisition software that streams LSL
+  (LiveAmp / BrainVision Recorder and similar), validated against a
+  strict contract (see *Live hardware streams* below).
+
+The science is MNE-Python end-to-end: fsaverage template anatomy, a
+3-layer BEM, an oct6 cortical source space (8196 sources), the forward
+model and the sLORETA inverse operator — all prepared **once** at
+startup, fingerprinted and cached on disk, so the real-time loop only
+does window preprocessing and `apply_inverse`. Everything runs offline
+on your machine: no server, no cloud, no telemetry. The PySide6 GUI is
+orchestration-only — the science lives in `brain_sloreta/` and is
+covered by the test suite below.
+
+### About sLORETA
+
+sLORETA (**S**tandardized **L**ow **R**esolution **B**rain
+**E**lectromagnetic **T**omography, Pascual-Marqui, 2002) is the inverse
+method at the core: a linear estimator that maps the scalp potentials
+onto a current-density distribution across the cortical source space
+through the forward model. The *standardized* step divides every
+source's estimate by its own noise gain, so values are comparable
+across the cortex and the localization is stable without per-window
+tuning — this project runs it with a single fixed regularization
+setting (`SNR = 3`, i.e. MNE's `lambda2 = 1/SNR² = 1/9`, centralised in
+`brain_sloreta/config.py`). The price of the method is in the name:
+*low resolution* — maps are smooth by design, not focal. In MNE it is
+one call, `apply_inverse(method="sLORETA")`; this project does not
+implement its own solver.
+
+### About MNE-Python
+
+[MNE-Python](https://mne.tools) provides every scientific step:
+reading BrainVision recordings, zero-phase FIR filtering (1–40 Hz), the
+`fsaverage` template anatomy and 3-layer BEM, `make_forward_solution`,
+`make_inverse_operator` and `apply_inverse` — production-tested code
+used across the MNE ecosystem. What this project adds is the
+orchestration around it: transport (LSL in/out), fingerprinted disk
+caching of the heavy model pieces, the rolling real-time loop, and the
+GUI. Exact V1 parameter choices are listed under *Scientific notes*
+below.
+
 ## Pipeline
 
 ```
