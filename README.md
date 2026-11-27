@@ -3,6 +3,11 @@
 Standalone scientific desktop application for **real-time EEG source localization
 using sLORETA** (MNE-Python).
 
+
+https://github.com/user-attachments/assets/f1ea9f3d-e170-415a-aaf4-231b0bf06100
+
+
+
 ## Pipeline
 
 ```
