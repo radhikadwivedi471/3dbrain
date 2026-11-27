@@ -538,6 +538,66 @@ class TestLifecycle:
 
 
 # ---------------------------------------------------------------------------
+# Stream stall watchdog (a silent source must fail loudly, not freeze)
+# ---------------------------------------------------------------------------
+
+
+class TestStallWatchdog:
+    def test_silent_source_surfaces_stall_error(
+        self, unit_engine, monkeypatch
+    ) -> None:
+        import brain_sloreta.realtime as realtime_mod
+
+        monkeypatch.setattr(realtime_mod, "STREAM_STALL_SECONDS", 0.5)
+        source = FakeSource()
+        engine = make_engine(unit_engine, source)
+        try:
+            engine.start()
+            assert wait_state(engine, RealtimeState.BUFFERING)
+            deadline = time.perf_counter() + 5.0
+            while engine.error is None and time.perf_counter() < deadline:
+                time.sleep(0.02)
+            assert engine.error is not None, "expected a stall error"
+            assert "stalled" in str(engine.error)
+            # The worker must wind down to STOPPED (error path), not hang:
+            # the error lands first, the state transition right after.
+            assert wait_state(engine, RealtimeState.STOPPED, timeout=5.0)
+            deadline = time.perf_counter() + 5.0
+            while engine.is_running and time.perf_counter() < deadline:
+                time.sleep(0.02)
+            assert not engine.is_running
+        finally:
+            engine.stop()
+            engine.close()
+
+    def test_data_keeps_session_alive(
+        self, unit_engine, full_18, monkeypatch
+    ) -> None:
+        """Chunks arriving inside the threshold never trip the watchdog."""
+        import brain_sloreta.realtime as realtime_mod
+
+        monkeypatch.setattr(realtime_mod, "STREAM_STALL_SECONDS", 0.5)
+        source = FakeSource()
+        engine = make_engine(unit_engine, source)
+        try:
+            engine.start()
+            # Feed steadily for 3x the threshold: any single quiet moment
+            # stays well inside it as long as data keeps flowing. Chunks
+            # must be timestamp-sequential, so advance through the buffer.
+            end = time.perf_counter() + 1.5
+            offset = 0
+            while time.perf_counter() < end and engine.error is None:
+                source.offer(sub_eeg(full_18, offset, 50))
+                offset += 50
+                time.sleep(0.1)
+            assert engine.error is None
+            assert engine.stats.samples_received > 0
+        finally:
+            engine.stop()
+            engine.close()
+
+
+# ---------------------------------------------------------------------------
 # 14: preprocessing strategy (continuous context, never per-250ms chunks)
 # ---------------------------------------------------------------------------
 

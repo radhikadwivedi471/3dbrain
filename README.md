@@ -40,8 +40,10 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-The first model preparation downloads the MNE `fsaverage` template once; after
-that the application runs offline. Every path is derived from the project's
+The repository ships the MNE `fsaverage` template in `data/mne/`, so the
+first model preparation needs no network access at all (if that folder
+is missing, MNE downloads the template once and the application then runs
+offline). Every path is derived from the project's
 own location, so the clone can live anywhere on disk — there are no
 machine-specific paths in the code.
 
@@ -49,6 +51,16 @@ machine-specific paths in the code.
 
 ```powershell
 python -m brain_sloreta.main
+```
+
+To feed it recorded data (one publisher per console), or cycle through
+every recording in `eeg data/` (30 s each, one continuous LSL stream,
+looping until Ctrl+C):
+
+```powershell
+python examples\stream_recording.py                  # one recording
+python examples\stream_recording.py --cycle          # playlist, 30 s each, forever
+python examples\stream_recording.py --cycle 10 --minutes 5   # bounded playlist
 ```
 
 ## Test
@@ -70,7 +82,8 @@ recording `eeg data/eyeblinknishant.*`, which is committed with the
 repository, so a fresh clone runs the recorded-data tests instead of
 skipping them. Other recordings may sit in `eeg data/` for manual use —
 they are ignored by git and never loaded by the tests — and are streamed
-with `python examples\stream_recording.py --recording <name>`
+with `python examples\stream_recording.py --recording <name>` or cycled
+through with `--cycle`
 (`python examples\stream_recording.py --help` lists the options).
 
 ## Project layout

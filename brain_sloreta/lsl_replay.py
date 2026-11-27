@@ -210,6 +210,12 @@ class ReplayOutlet:
         (accelerated test mode).
     chunk_size
         Number of samples per ``push_chunk`` call.
+    loop
+        Repeat the segment forever on one continuous LSL timeline instead
+        of finishing after one pass (timestamps stay strictly increasing
+        across pass boundaries; the stream is never recreated, so inlet
+        connections held by a GUI survive the wrap-around). Stop with
+        :meth:`stop`.
 
     Lifecycle: ``start()`` → running → ``wait()``/``stop()`` →
     ``close()`` (removes the LSL stream; no orphaned streams remain).
@@ -223,6 +229,7 @@ class ReplayOutlet:
         source_id: str | None = None,
         speed: float = 1.0,
         chunk_size: int = DEFAULT_CHUNK_SIZE,
+        loop: bool = False,
     ) -> None:
         if speed < 0:
             raise LSLError(f"speed must be >= 0, got {speed}.")
@@ -231,6 +238,7 @@ class ReplayOutlet:
         self._eeg = eeg
         self._speed = float(speed)
         self._chunk_size = int(chunk_size)
+        self._loop = bool(loop)
         # CommonEEG.data is (n_channels, n_times); LSL is time-major.
         self._data = np.asarray(eeg.data, dtype=np.float64).T
         self._info = build_stream_info(
@@ -328,33 +336,55 @@ class ReplayOutlet:
         chunk_duration = cs / srate
         deadline = time.perf_counter()
         previous_last_ts = -np.inf
+        passes = 0
 
-        for start in range(0, n, cs):
-            if self._stop_event.is_set():
-                break
-            stop = min(start + cs, n)
-            block = np.ascontiguousarray(self._data[start:stop], dtype=np.float32)
-            # Explicit nominal-cadence timestamps: monotonic in every mode.
-            # pylsl accepts a per-sample list via the `timestamp` argument.
-            timestamps = (t0 + np.arange(start, stop) / srate).tolist()
-            if timestamps[0] <= previous_last_ts:
-                self._timestamps_ok = False
-            previous_last_ts = timestamps[-1]
-            self._outlet.push_chunk(block, timestamp=timestamps)
-            self._samples_sent = stop
+        running = True
+        while running:
+            for start in range(0, n, cs):
+                if self._stop_event.is_set():
+                    running = False
+                    break
+                stop = min(start + cs, n)
+                block = np.ascontiguousarray(self._data[start:stop], dtype=np.float32)
+                # Explicit nominal-cadence timestamps: monotonic in every
+                # mode. The absolute sample index (pass * n + start) keeps
+                # one virtual clock across loop pass boundaries, so wrap-
+                # around never moves a timestamp backwards. pylsl accepts a
+                # per-sample list via the `timestamp` argument.
+                abs_start = passes * n + start
+                timestamps = (
+                    t0 + np.arange(abs_start, abs_start + (stop - start)) / srate
+                ).tolist()
+                if timestamps[0] <= previous_last_ts:
+                    self._timestamps_ok = False
+                previous_last_ts = timestamps[-1]
+                self._outlet.push_chunk(block, timestamp=timestamps)
+                self._samples_sent = abs_start + (stop - start)
 
-            if self._speed > 0:
-                deadline += chunk_duration / self._speed
-                remaining = deadline - time.perf_counter()
-                if remaining > 0:
-                    time.sleep(remaining)
+                if self._speed > 0:
+                    deadline += chunk_duration / self._speed
+                    remaining = deadline - time.perf_counter()
+                    if remaining > 0:
+                        time.sleep(remaining)
+
+            if running and self._loop:
+                passes += 1
+                continue
+            break
 
         self._finished_at = time.perf_counter()
-        if self._samples_sent == n:
+        if self._loop:
+            logger.info(
+                "Replay loop stopped: %d samples sent (%d full pass(es)).",
+                self._samples_sent,
+                passes,
+            )
+        elif self._samples_sent == n:
             logger.info("Replay finished: all %d samples sent.", n)
         else:
             logger.warning(
-                "Replay stopped early: %d/%d samples sent.", self._samples_sent, n
+                "Replay stopped early: %d/%d samples sent.",
+                self._samples_sent, n,
             )
 
     def wait(self, timeout: float | None = None) -> bool:
@@ -388,7 +418,9 @@ class ReplayOutlet:
             duration_seconds=duration,
             effective_rate_hz=rate,
             timestamps_monotonic=self._timestamps_ok,
-            finished=self._samples_sent == self._n,
+            # A looping outlet never "finishes"; samples_sent then counts
+            # across passes while samples_total is the per-pass length.
+            finished=not self._loop and self._samples_sent == self._n,
         )
 
     def close(self) -> None:

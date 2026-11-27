@@ -11,7 +11,6 @@ pyvistaqt>=0.11
 
 # LSL acquisition
 pylsl>=1.16
-mne-lsl>=1.0
 
 # Development
 pytest>=8

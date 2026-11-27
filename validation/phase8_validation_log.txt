@@ -1,5 +1,5 @@
 Phase 8 real-time rolling-window engine validation
-generated_utc: 2026-11-09T06:35:38.780971+00:00
+generated_utc: 2026-11-27T11:26:18.587294+00:00
 locked parameters: sfreq=500 Hz, window=2s (1000 samples), update=0.25s (125 samples, overlap 87.5%)
 
 recordings used: 1
@@ -8,29 +8,29 @@ segment: eyeblinknishant[500:3500] (3000 samples, 17 windows expected)
 
 == run 1: realtime cadence (speed=1.0) ==
   results: 17/17 ok=True
-  first result: sequence=0, samples[0:1000] (n=1000), latency=2.75 s (incl. 2.0 s of data buffering)
+  first result: sequence=0, samples[0:1000] (n=1000), latency=2.72 s (incl. 2.0 s of data buffering)
   schedule +125 exact=True, finite (8196,1000)=True, skips=0, errors=0
-  observed result cadence: mean=439.8 ms, max=615.7 ms (nominal update 250 ms)
+  observed result cadence: mean=622.0 ms, max=809.5 ms (nominal update 250 ms)
   timings (speed=1.0): 17 updates
-    receive_s              mean=   123.3 ms   max=  1922.6 ms
-    buffer_s               mean=     0.2 ms   max=     1.3 ms
-    preprocess_s           mean=    38.7 ms   max=   246.9 ms
-    sloreta_s              mean=   388.3 ms   max=   536.6 ms
-    total_scientific_s     mean=   427.0 ms   max=   783.5 ms
-    end_to_end_s           mean=   575.6 ms   max=  2747.1 ms
-    vs 250 ms update budget: scientific processing EXCEEDS (mean 427.0 ms, max 783.5 ms)
+    receive_s              mean=   128.0 ms   max=  1970.1 ms
+    buffer_s               mean=     0.3 ms   max=     1.3 ms
+    preprocess_s           mean=    49.6 ms   max=   278.6 ms
+    sloreta_s              mean=   537.5 ms   max=   739.7 ms
+    total_scientific_s     mean=   587.2 ms   max=   781.7 ms
+    end_to_end_s           mean=   745.4 ms   max=  2720.5 ms
+    vs 250 ms update budget: scientific processing EXCEEDS (mean 587.2 ms, max 781.7 ms)
 
 == run 2: stress flood (speed=0) ==
   results: 17/17 ok=True
-  schedule +125 exact=True, wall=9.40 s
+  schedule +125 exact=True, wall=15.14 s
   timings (speed=0): 17 updates
-    receive_s              mean=    33.9 ms   max=   576.8 ms
-    buffer_s               mean=     0.4 ms   max=     0.8 ms
-    preprocess_s           mean=    30.9 ms   max=    51.3 ms
-    sloreta_s              mean=   460.4 ms   max=   762.0 ms
-    total_scientific_s     mean=   491.2 ms   max=   786.9 ms
-    end_to_end_s           mean=   553.0 ms   max=  1395.6 ms
-    vs 250 ms update budget: scientific processing EXCEEDS (mean 491.2 ms, max 786.9 ms)
+    receive_s              mean=     8.2 ms   max=   139.1 ms
+    buffer_s               mean=     1.4 ms   max=     4.8 ms
+    preprocess_s           mean=    91.7 ms   max=   585.9 ms
+    sloreta_s              mean=   753.6 ms   max=  1759.4 ms
+    total_scientific_s     mean=   845.3 ms   max=  1931.9 ms
+    end_to_end_s           mean=   890.0 ms   max=  1976.4 ms
+    vs 250 ms update budget: scientific processing EXCEEDS (mean 845.3 ms, max 1931.9 ms)
 
 == lifecycle ==
   clean close: ok (states: ['connected', 'buffering', 'stopping', 'stopped', 'disconnected'], stream removed)

@@ -1,5 +1,5 @@
 Phase 7 LSL replay transport validation
-generated_utc: 2026-11-09T06:35:10.693475+00:00
+generated_utc: 2026-11-27T11:19:37.257401+00:00
 metadata convention: brain_sloreta.lsl/v1
 bounds: round-trip max|err| < 1e-07 V, sLORETA cosine > 0.9999
 
@@ -16,7 +16,7 @@ model: 32 channels -> sLORETA engine ready (shared by direct and LSL paths)
 
 == realtime cadence (speed=1.0) ==
   [eyeblinknishant] ok=True
-    nominal duration=2.00s, receive duration=1.92s, wall (incl. handshake)=3.36s
+    nominal duration=2.00s, receive duration=1.92s, wall (incl. handshake)=3.39s
     effective receive rate=519.5 Hz, max|err|=9.310e-10 V
 
 == sLORETA direct vs LSL path (shared engine) ==

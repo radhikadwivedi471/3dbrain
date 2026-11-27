@@ -93,6 +93,14 @@ DEFAULT_POLL_TIMEOUT: float = 0.05
 #: worst-case backlog to ~260 MB on low-RAM machines.
 DEFAULT_RESULT_QUEUE_SIZE: int = 4
 
+#: Seconds without any forward progress (no incoming sample and no computed
+#: window) before a running session is considered stalled (publisher
+#: finished, the LSL stream ended, or the device went silent). Previously
+#: the engine polled forever and the GUI just froze. Computed windows count
+#: as progress so a backlog flood (e.g. a speed=0 stress run) is not
+#: mistaken for a stall while it is being processed.
+STREAM_STALL_SECONDS: float = 10.0
+
 
 class RealtimeError(RuntimeError):
     """Raised for real-time engine lifecycle or stream-contract violations."""
@@ -767,6 +775,7 @@ class RealtimeEngine:
                 logger.exception("on_state_change callback failed")
 
     def _run(self) -> None:
+        last_progress_at = time.perf_counter()
         try:
             self._set_state(RealtimeState.BUFFERING)
             while not self._stop_event.is_set():
@@ -781,7 +790,18 @@ class RealtimeEngine:
                     self._acc_buffer += time.perf_counter() - t1
                     with self._lock:
                         self._stats.samples_received += int(chunk.n_times)
+                updates_before = self._stats.n_updates
                 self._process_due()
+                if chunk is not None or (
+                    self._stats.n_updates != updates_before
+                ):
+                    last_progress_at = time.perf_counter()
+                elif time.perf_counter() - last_progress_at > STREAM_STALL_SECONDS:
+                    raise RealtimeError(
+                        f"stream stalled: no samples and no windows for "
+                        f"{STREAM_STALL_SECONDS:g} s (publisher stopped, the "
+                        "LSL stream ended, or the device went silent)."
+                    )
         except BaseException as exc:  # noqa: BLE001 - surfaced via .error
             with self._lock:
                 self._error = exc

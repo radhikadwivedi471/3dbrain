@@ -433,6 +433,53 @@ class TestLifecycle:
 
 
 # ---------------------------------------------------------------------------
+# Looping outlet (playlist / endless demo streams)
+# ---------------------------------------------------------------------------
+
+
+class TestLoopingOutlet:
+    def test_loop_wraps_without_breaking_the_stream(self) -> None:
+        seg = make_synth_eeg()  # 1 s @ 500 Hz
+        outlet = ReplayOutlet(
+            seg, source_id=_unique("loop"), speed=0.0, chunk_size=50, loop=True
+        )
+        try:
+            info = resolve_replay_stream(source_id=outlet.source_id, timeout=5.0)
+            receiver = LSLReceiver(info)
+            receiver.connect(timeout=5.0)
+            perform_handshake(outlet, receiver, timeout=10.0)
+            outlet.start()
+            # Cross the recording end (seg.n_times) into the second pass.
+            n_cross = seg.n_times + 120
+            data, stamps = receiver.receive(n_cross, timeout=10.0)
+            assert stamps.shape[0] == n_cross
+            assert np.all(np.diff(stamps) > 0), "timestamps went backwards at wrap"
+            first_pass = data[: seg.n_times]
+            second_pass = data[seg.n_times :]
+            np.testing.assert_allclose(
+                second_pass, first_pass[:120], atol=ROUNDTRIP_MAX_ABS_ERROR
+            )
+            outlet.stop()
+            assert outlet.wait(timeout=10.0)
+            stats = outlet.stats
+            assert stats.samples_sent > seg.n_times
+            assert stats.samples_total == seg.n_times  # per-pass length
+            assert not stats.finished  # looping never finishes
+            assert stats.timestamps_monotonic
+            receiver.close()
+        finally:
+            outlet.close()
+
+    def test_non_loop_outlet_still_finishes_once(self) -> None:
+        seg = make_synth_eeg()
+        _, replay_stats, _ = replay_and_receive(
+            seg, source_id=_unique("noloop")
+        )
+        assert replay_stats.finished
+        assert replay_stats.samples_sent == seg.n_times
+
+
+# ---------------------------------------------------------------------------
 # Display inlet (GUI-owned second consumer)
 # ---------------------------------------------------------------------------
 
