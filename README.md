@@ -36,7 +36,7 @@ only reused when all relevant parameters match.
 ## Requirements
 
 * Python 3.11+
-* See `requirements.txt` (MNE, NumPy, SciPy, PySide6, pylsl, mne-lsl,
+* See `requirements.txt` (MNE, NumPy, SciPy, PySide6, pylsl,
   matplotlib, pyvista, pyvistaqt)
 
 ```powershell
@@ -45,12 +45,12 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-The repository ships the MNE `fsaverage` template in `data/mne/`, so the
-first model preparation needs no network access at all (if that folder
-is missing, MNE downloads the template once and the application then runs
-offline). Every path is derived from the project's
-own location, so the clone can live anywhere on disk — there are no
-machine-specific paths in the code.
+The full distribution bundle ships the MNE `fsaverage` template in
+`data/mne/`; a plain GitHub clone does not include it (`data/` is
+gitignored, 761 MB), so the first model preparation downloads the
+template once and the application then runs offline. Every path is
+derived from the project's own location, so the clone can live anywhere
+on disk — there are no machine-specific paths in the code.
 
 ## Run
 
@@ -68,13 +68,29 @@ python examples\stream_recording.py --cycle          # playlist, 30 s each, fore
 python examples\stream_recording.py --cycle 10 --minutes 5   # bounded playlist
 ```
 
+### Live hardware streams
+
+Besides recordings, the GUI connects to live LSL streams published by
+acquisition software (LiveAmp / BrainVision Recorder and any other
+vendor that streams LSL). A stream is accepted only when it meets all
+of:
+
+* stream `type` = `EEG`
+* at least 8 EEG channels
+* channel labels present and resolvable — either a standard 10–20
+  montage or the stream's own BrainVision channel metadata; geometry is
+  never guessed from a device name
+* sampling rate 500 Hz (±5%)
+* strictly increasing timestamps (seconds)
+* channel units in volts (a warning is logged otherwise)
+
 ## Test
 
 ```powershell
 python -m pytest
 ```
 
-Tests are organized as:
+The suite runs **377 tests** and is organized as:
 
 1. pure unit tests (`tests/test_config.py`, `tests/test_eeg.py`, …)
 2. scientific/model integration tests (Phases 2–5)
